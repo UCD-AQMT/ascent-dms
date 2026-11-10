@@ -6,7 +6,8 @@ function(request) {
   site_init <- if (isTRUE(query$site %in% site_list)) query$site else site_list[1]
 
   page_navbar(
-    title = "ASCENT Operations",
+    title = tags$a("ASCENT Operations", href = "./",
+                   style = "color: inherit; text-decoration: none; font-size: inherit; font-weight: inherit;"),
     id = "tab",
     selected = tab_init,
     header = tagList(
