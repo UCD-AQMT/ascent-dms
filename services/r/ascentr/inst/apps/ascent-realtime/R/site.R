@@ -1,13 +1,13 @@
 
-siteUI <- function(id) {
+siteUI <- function(id, selected = NULL, date = NULL) {
   
   ns <- NS(id)
   
   page_fillable(
     layout_column_wrap(
       width = 1/6,
-      selectInput(ns("site"), "Site", choices = site_names$site_name),
-      dateInput(ns("date"), "Date", min = minimum_date, value = NULL),
+      selectInput(ns("site"), "Site", choices = site_names$site_name, selected = selected),
+      dateInput(ns("date"), "Date", min = minimum_date, value = date),
       actionButton(ns("prev"), "< Prev"),
       actionButton(ns("nextdt"), "Next >"),
       p("Data are preliminary and unvalidated. All data displayed in local time.")

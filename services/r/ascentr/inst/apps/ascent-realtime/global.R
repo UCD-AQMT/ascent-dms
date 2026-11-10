@@ -3,25 +3,20 @@ library(shiny)
 library(bslib)
 library(dplyr)
 library(dbplyr)
-library(influxdbclient)
-library(bsicons)
-library(units)
-library(thematic)
 library(ggplot2)
 
-library(future)
-library(promises)
-future::plan(multisession)
-library(ascentr)
-
-# required for successful deploy to shinyapps.io
-library(pkgload)
+# future, promises, and pkgload are used with :: in R/download.R (rsconnect
+# detects those for deployment), so they aren't attached here. The
+# multisession plan is set lazily there too.
 
 # Minimum date for data viewing
 minimum_date <- "2024-01-01"
 
 # Year for producing historical comparison plots
 historical_year <- 2024
+
+# Faster plot rendering/encoding than the default png device
+options(shiny.useragg = TRUE)
 
 # Set themes for all plots
 # thematic_shiny seems to be breaking ggplot::geom_sf!! Try to make a reprex
@@ -46,16 +41,13 @@ con <- pool::dbPool(RPostgres::Postgres(),
 tbl_sites <- tbl(con, I("common.sites"))
 
 # Keeping the test site for testing - remove on deploy
-site_list <- tbl_sites |>
-  filter(site_code != "Test") |>
-  arrange(site_number) |>
-  pull(site_code)
-
+# One query for all site metadata; reused instead of re-querying per plot
 site_names <- tbl_sites |>
   filter(site_code != "Test") |>
-  select(site_number, site_code, site_name) |>
+  select(site_number, site_code, site_name, timezone) |>
   arrange(site_number) |>
   collect()
+site_list <- site_names$site_code
 
 influx_sites <- tibble(site_code = site_list,
                        influx_site = paste("ae33", site_list, "raw", sep = "_"))
@@ -79,7 +71,7 @@ grouped_parameters <- list(`ACSM` = list("organics"="org", "sulfate"="so4",
                            `Xact` = elems)  
 
 # This is for influxdb
-ae33_con <- InfluxDBClient$new(url = "https://eastus-1.azure.cloud2.influxdata.com",
+ae33_con <- influxdbclient::InfluxDBClient$new(url = "https://eastus-1.azure.cloud2.influxdata.com",
                                   token = args$influx_read_token,
                                   org = "ascent")
 
@@ -95,14 +87,22 @@ element_colors_fixed <- c("S"="tomato", "Cl"="violet", "K"="lightgreen", "Al"="#
                     "Ca"="#cccccc", "Fe"="darkred", "Ti"="dodgerblue", "Zn"="gold",
                     "Si"="darkgreen", "Br"="darkblue", "Pd"="#610061")
 
-# Get some nice random colors for the elements that we didn't specify
-get_element_colors <- function() {
-  other_elements <- setdiff(elems, names(element_colors_fixed))
-  other_colors <- randomcoloR::randomColor(length(other_elements))
-  names(other_colors) <- other_elements
-  c(element_colors_fixed, other_colors)
+# Deterministic colors for remaining elements (randomcoloR loads V8, which is
+# slow to start and gave different colors every session)
+other_elements <- setdiff(elems, names(element_colors_fixed))
+element_colors <- c(element_colors_fixed,
+                    setNames(scales::hue_pal(l = 60, c = 80)(length(other_elements)),
+                             other_elements))
+
+# Static assets: read once per process rather than once per session
+basemap <- png::readPNG("./data/basemap5.png")
+map_coords <- read.csv("./data/static_map_coords_800x450.csv")
+
+# Cache key component that changes every 10 minutes, so cached "real-time"
+# results are never more than 10 minutes stale
+cache_bucket <- function(minutes = 10) {
+  as.numeric(Sys.time()) %/% (minutes * 60)
 }
-element_colors <- get_element_colors()
 
 
 # Shutdown Chores
