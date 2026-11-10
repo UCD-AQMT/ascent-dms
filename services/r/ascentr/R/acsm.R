@@ -736,6 +736,46 @@ acsm_l2_native_from_files <- function(site, site_files, con) {
 }
 
 
+acsm_l3_from_files <- function(site = "SouthDeKalb", l2_file) {
+  
+  # read the zip file
+  l2 <- open_zip(l2_file)
+  if (nrow(l2) == 0) {
+    stop("No data in ", l2_file)
+  }
+  
+  
+  # Load FG calibrations and calculate functional groups
+  fg_path <- system.file("FG_calibrations.csv", package="ascentr")
+  fg_cals <- read.csv(fg_path, stringsAsFactors = FALSE)
+  
+  fg_expressions <- fg_equation(site, fg_cals)
+  df <- l2 |>
+    mutate(!!!fg_expressions) |>
+    mutate(OM = COOH + naCO + aOH + aCH)
+
+
+}
+
+# Generate the calibration equation for each FG for this site
+fg_equation <- function(site_in, fg_cals) {
+  
+  df <- filter(fg_cals, site == site_in) |>
+    mutate(term = if_else(term == "int", term, 
+                          paste("org", term, "STP_ug_m3", sep = "_")),
+           termc = if_else(term == "int", as.character(value),
+                           paste(as.character(value), term, sep = " * "))) |>
+    summarise(eqn = paste(termc, collapse = " + "),
+              .by = parameter)
+  
+  # Convert the created strings to a list of expressions
+  fg_expressions <- df |>
+    with(setNames(rlang::parse_exprs(eqn), parameter))
+  
+  
+}
+
+
 
 ## Need to convert values to ASCENT STP (1 atm, 0C) assuming hydrostatic pressure from
 ## site altitude and trailer temp of 25C

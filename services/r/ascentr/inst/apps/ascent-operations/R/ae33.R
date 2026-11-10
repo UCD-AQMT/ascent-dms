@@ -71,14 +71,22 @@ ae33Server <- function(id, site) {
       invalidateLater(1000 * 60 * 3) # every three minutes
       
       # Using this sort |> limit approach is much fast than last()!
-      flux_query <- glue::glue('from(bucket: "measurements") |> ', 
-                               'range(start: 0, stop: -0s) |> ',
-                               'filter(fn: (r) => r._measurement == "ae33_{site()}_raw" and ',
-                               'r._field == "STinst") |> ',
-                               'sort(columns: ["_time"], desc: true) |> ',
-                               'limit(n:1)'
-                               )
-      ae33_client$query(flux_query)[[1]]
+      # Try a bounded range first (fast); only scan all history if the site has
+      # no recent data, so long-offline sites still report their last data.
+      last_query <- function(range) {
+        glue::glue('from(bucket: "measurements") |> ', 
+                   'range({range}) |> ',
+                   'filter(fn: (r) => r._measurement == "ae33_{site()}_raw" and ',
+                   'r._field == "STinst") |> ',
+                   'sort(columns: ["_time"], desc: true) |> ',
+                   'limit(n:1)'
+        )
+      }
+      res <- ae33_client$query(last_query("start: -7d"))
+      if (length(res) == 0) {
+        res <- ae33_client$query(last_query("start: 0, stop: -0s"))
+      }
+      res[[1]]
 
     })
     
@@ -129,6 +137,7 @@ ae33Server <- function(id, site) {
     })
     
     # t_3 and rh_3 from dryerstats are the temp and rh probe connected to AE33
+    # also want rh_in for diagnostics
     get_recent_rh_t <- reactive({
       
       # want the time range to match the data from the influx db
@@ -137,7 +146,7 @@ ae33Server <- function(id, site) {
       max_dt <- max(as.POSIXct(r$time, tz = "UTC"))
       df <- tbl(con, I("acsm.dryer_stats")) |>
         inner_join(select(tbl_sites, site_number, site_code), by = "site_number") |>
-        select(datetime, site_code, t_3, rh_3) |>
+        select(datetime, site_code, t_3, rh_3, rh_in) |>
         filter(site_code == !!site(),
                datetime >= min_dt,
                datetime <= max_dt) |>

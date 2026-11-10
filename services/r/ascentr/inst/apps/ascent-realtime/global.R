@@ -9,6 +9,14 @@ library(ggplot2)
 # detects those for deployment), so they aren't attached here. The
 # multisession plan is set lazily there too.
 
+# Absolute path to the ascentr package source (this app lives at
+# <ascentr>/inst/apps/ascent-realtime). Shiny sets the working directory to
+# the app folder before sourcing global.R, and future::multisession workers
+# inherit that directory, so a relative path like "./services/r/ascentr/"
+# does not resolve inside future_promise(). Use this instead when reloading
+# the package namespace in worker processes.
+ascentr_root <- normalizePath(file.path(getwd(), "..", "..", ".."))
+
 # Minimum date for data viewing
 minimum_date <- "2024-01-01"
 
@@ -48,6 +56,16 @@ site_names <- tbl_sites |>
   arrange(site_number) |>
   collect()
 site_list <- site_names$site_code
+
+# # Testing provisional site names
+# stn <- c("Alaska - Delta Junction", "Washington - Cheeka Peak", 
+#          "Los Angeles, CA - Pico Rivera", "Riverside, CA - Rubidoux",
+#          "Joshua Tree National Park, CA", "Yellowstone National Park, WY",
+#          "Denver, CO - La Casa", "Houston, TX - Liberty",
+#          "Pittsburgh, PA - Lawrenceville", "New York City, NY - Queens College",
+#          "Atlanta, GA - South DeKalb", "Great Smoky Mountains Nat'l Park, TN - Look Rock")
+# site_names$site_name <- stn
+### TODO: These names look OK, but this won't work until we do it properly in the db
 
 influx_sites <- tibble(site_code = site_list,
                        influx_site = paste("ae33", site_list, "raw", sep = "_"))
