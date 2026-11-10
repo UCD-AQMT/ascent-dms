@@ -1,8 +1,14 @@
 
 function(request) {
+  query <- shiny::parseQueryString(request$QUERY_STRING)
+  tab_valid <- c("network", "site", "acsm", "ae33", "smps", "xact", "pa")
+  tab_init <- if (isTRUE(query$tab %in% tab_valid)) query$tab else "network"
+  site_init <- if (isTRUE(query$site %in% site_list)) query$site else site_list[1]
+
   page_navbar(
     title = "ASCENT Operations",
     id = "tab",
+    selected = tab_init,
     header = tagList(
       useBusyIndicators(),
       tags$head(tags$style(HTML(".bslib-value-box .value-box-value {font-size: 1.2rem;}")),
@@ -17,7 +23,7 @@ function(request) {
     nav_panel("Xact", value = "xact", xactUI("xact")),
     nav_panel("Purple Air", value = "pa", paUI("pa")),
     nav_spacer(),
-    nav_item(selectInput("site_all", "", choices = site_list)),
+    nav_item(selectInput("site_all", "", choices = site_list, selected = site_init)),
     nav_item(input_dark_mode(id = "mode"))
   )
 }
