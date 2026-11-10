@@ -53,6 +53,22 @@ site_names <- tbl_sites |>
   select(site_number, site_code, site_name) |>
   collect()
 
+# Hydrostatic pressure in kPa per site - for sheath pressure threshold
+calc_site_kpa <- function() {
+  # Assumed scale height of 7.4 km per Seinfeld & Pandis
+  H <- 7400
+  
+  # Standard pressure in kPa
+  P_STP <- 101.325
+  tbl_sites |>
+    collect() |>
+    mutate(P = P_STP * exp(-elevation/H)) |>
+    select(site_code, P) |>
+    mutate(Pmin = P * 0.95,
+           Pmax = P * 1.05)
+
+}
+site_kPa <- calc_site_kpa()
 
 # This is for influxdb
 ae33_client <- InfluxDBClient$new(url = "https://eastus-1.azure.cloud2.influxdata.com",

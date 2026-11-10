@@ -224,8 +224,20 @@ smpsServer <- function(id, site) {
       
       s <- get_last()
       validate(need(nrow(s) > 0, "No data for site"))
-      value_box("Sheath Pressure", value = paste(s$sheath_pressure, "kPa"),
-                theme = "primary", showcase = bs_icon("info"))
+      
+      p_nominals <- site_kPa |>
+        filter(site_code == !!site())
+
+      if (s$sheath_pressure < p_nominals$Pmin) {
+        value_box("Sheath Pressure Low", value = paste(s$sheath_pressure, "kPa"),
+                  theme = "warning", showcase = bs_icon("question"))
+      } else if (s$sheath_pressure > p_nominals$Pmax) {
+        value_box("Sheath Pressure High", value = paste(s$sheath_pressure, "kPa"),
+                  theme = "warning", showcase = bs_icon("question"))
+      } else{
+        value_box("Sheath Pressure", value = paste(s$sheath_pressure, "kPa"),
+                  theme = "primary", showcase = bs_icon("info"))
+      }      
     })
     
     output$sheath_temp <- renderUI({
