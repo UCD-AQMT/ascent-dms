@@ -58,6 +58,21 @@ export_acsm_l2_native_monthly <- function(site, start_date, end_date, site_files
   
 }
 
+export_acsm_l3_monthly <- function(site, l2_file, out_folder, con) {
+  
+  df <- acsm_l3_from_files(site, l2_file)
+  
+  # Pull dates from data - not sure if this is the better way
+  start_date <- strftime(min(df$sample_datetime_UTC), "%Y-%m-%d", tz = "UTC")
+  end_date <- strftime(max(df$sample_datetime_UTC), "%Y-%m-%d", tz = "UTC")
+  
+  m <- acsm_metadata(site, start_date, end_date, con, level = "3")
+  fname <- glue::glue("ASCENT_ACSM_{site}_{start_date}_{end_date}_L3")
+  export_zip(df, m, out_folder, fname)
+ 
+}
+
+
 export_smps_l2_from_l1b <- function(l1b_zip, start_date, end_date, site, manual_qc_file, 
                                     level = "2", out_folder, con) {
   
