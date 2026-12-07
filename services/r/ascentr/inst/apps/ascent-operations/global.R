@@ -53,6 +53,23 @@ site_names <- tbl_sites |>
   select(site_number, site_code, site_name) |>
   collect()
 
+# Hydrostatic pressure in kPa per site - for sheath pressure threshold
+calc_site_kpa <- function() {
+  # Assumed scale height of 7.4 km per Seinfeld & Pandis
+  H <- 7400
+  
+  # Standard pressure in kPa
+  P_STP <- 101.325
+  tbl_sites |>
+    collect() |>
+    mutate(P = P_STP * exp(-elevation/H)) |>
+    select(site_code, P) |>
+    mutate(Pmin = P * 0.95,
+           Pmax = P * 1.05)
+
+}
+site_kPa <- calc_site_kpa()
+
 # Static lookups for the module UIs (dropdown choices). Done once at startup so
 # building each session's UI doesn't need database round trips.
 acsm_options <- tbl(con, I("acsm.sample_analysis")) |>
@@ -141,7 +158,7 @@ ae33_fields <- c("BB", "EBC1_1",
                  "sens2_4", "sens2_5", "sens2_6", "sens2_7", "tpcnt")
 
 # In addition to whats in influx, we also have the temp and rh from dryerstats!
-ae33_choices <- c(ae33_fields, "t_3", "rh_3")
+ae33_choices <- c(ae33_fields, "t_3", "rh_3", "rh_in")
 
 # Convert the AE33 STinst field from decimal to bits and return the statuses. These are
 # described in the AE33 user's manual ver 1.59, page 53

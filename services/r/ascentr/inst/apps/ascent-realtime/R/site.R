@@ -1,14 +1,13 @@
 
-siteUI <- function(id) {
+siteUI <- function(id, selected = NULL, date = NULL) {
   
   ns <- NS(id)
-  today <- Sys.Date() + 1
   
   page_fillable(
     layout_column_wrap(
       width = 1/6,
-      selectInput(ns("site"), "Site", choices = site_names$site_name),
-      dateInput(ns("date"), "Date", min = minimum_date, value = Sys.Date()),
+      selectInput(ns("site"), "Site", choices = site_names$site_name, selected = selected),
+      dateInput(ns("date"), "Date", min = minimum_date, value = date),
       actionButton(ns("prev"), "< Prev"),
       actionButton(ns("nextdt"), "Next >"),
       p("Data are preliminary and unvalidated. All data displayed in local time.")
@@ -65,9 +64,7 @@ siteServer <- function(id) {
     })
     
     local_tz <- reactive({
-      tz <- tbl_sites |>
-        filter(site_name == input$site) |>
-        pull(timezone)
+      site_names$timezone[match(input$site, site_names$site_name)]
     })
     
     
@@ -99,7 +96,8 @@ siteServer <- function(id) {
         theme(axis.title.x = element_blank())
       g 
       
-    })
+    }) |>
+      bindCache(input$site, input$date, cache_bucket())
     
     output$xact <- renderPlot({
       
@@ -154,16 +152,15 @@ siteServer <- function(id) {
       
       g
       
-    })
+    }) |>
+      bindCache(input$site, input$date, cache_bucket())
     
     output$ae33 <- renderPlot({
       
       dts <- utc_dates()
       
       # get 15 minute averages
-      site <- tbl_sites |>
-        filter(site_name == input$site) |>
-        pull(site_code)
+      site <- site_names$site_code[match(input$site, site_names$site_name)]
 
       flux_query <- glue::glue('from(bucket: "measurements") |> ',
                                'range(start: {strftime(dts[1], format = "%FT%TZ", tz = "UTC")},',
@@ -197,17 +194,15 @@ siteServer <- function(id) {
       
       g
       
-    })
+    }) |>
+      bindCache(input$site, input$date, cache_bucket())
     
     output$smps <- renderPlot({
       
       dts <- utc_dates()
       
-      site <- tbl_sites |>
-        filter(site_name == input$site) |>
-        pull(site_code)
-      
-      
+      site <- site_names$site_code[match(input$site, site_names$site_name)]
+
       df <- tbl(con, I("smps.sample_analysis")) |>
         inner_join(select(tbl_sites, site_code, site_number), 
                    by = "site_number") |>
@@ -244,7 +239,8 @@ siteServer <- function(id) {
         theme(legend.key.height = unit(10, "mm"),
               axis.title.x = element_blank()) 
       g
-    })
+    }) |>
+      bindCache(input$site, input$date, cache_bucket())
     
     
   })

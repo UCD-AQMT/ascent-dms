@@ -1,7 +1,6 @@
 # tools for producing text metadata
 
 
-## TODO: Grant number to credit should depend on the time range of data
 #' Build the basic metadata text common to all instruments
 #'
 #' Assembles the portion of an export's metadata text that is common across
@@ -46,20 +45,28 @@ basic_metadata <- function(site, instrument, start_dt, end_dt, level, con) {
                 "AE33" = "DOI: 10.5065/KAT3-2Z83",
                 "ACSM" = "DOI: 10.5065/0BRS-XQ16")
 
-  level <- switch(level,
+  level_txt <- switch(level,
                   "0" = "Level 0. Raw instrument data",
                   "1" = "Level 1. Preliminary, unvalidated data in native time resolution as acquired in real time with automated quality control checks applied.",
                   "1a" = "Level 1a. Preliminary, unvalidated data in native time resolution as acquired in real time.",
                   "1b" = "Level 1b. Preliminary, unvalidated data in native time resolution as acquired in real time with automated quality control checks applied.",
                   "2" = "Level 2. Delivered, validated data in hourly resolution and standard atmospheric conditions.",
-                  "2N" = "Level 2. Delivered, validated data in native instrument resolution and standard atmospheric conditions.")
+                  "2N" = "Level 2. Delivered, validated data in native instrument resolution and standard atmospheric conditions.",
+                  "3" = "Level 3. Delivered, validated, value-added data in hourly resolution and standard atmospheric conditions.")
 
   policy_path <- system.file("data_policy.txt", package="ascentr")
   data_policy <- paste(readLines(policy_path), collapse = "\n")
 
   site_pi <- paste0(site_info$site_contact, " (", site_info$contact_email, ")")
-  contacts <- glue::glue("ASCENT PI: Nga Lee (Sally) Ng (ng@caltech.edu)\n",
-                   "Site PI: {site_pi}")
+  if (level == "3" & instrument == "ACSM") {
+    contacts <- glue::glue("ASCENT PI: Nga Lee (Sally) Ng (ng@caltech.edu)\n",
+                           "Site PI: {site_pi}\n",
+                           "co-PI, FTIR/ACSM project: Ann Dillner (amdillner@ucdavis.edu)")    
+  } else {
+    contacts <- glue::glue("ASCENT PI: Nga Lee (Sally) Ng (ng@caltech.edu)\n",
+                           "Site PI: {site_pi}")
+  }
+  
   
   # Hack to add Roya as an additional site PI for Joshua Tree
   if (site == "JoshuaTree") {
@@ -72,7 +79,7 @@ basic_metadata <- function(site, instrument, start_dt, end_dt, level, con) {
   metadata_text <- glue::glue("ASCENT Site: {site_info$site_name}\n",
                         "Instrument: {instrument_description}\n",
                         "{doi}\n",
-                        "Data Level: {level}\n",
+                        "Data Level: {level_txt}\n",
                         "Time Period: {start_dt} - {end_dt}\n",
                         "\n",
                         "ASCENT Data Policy\n",

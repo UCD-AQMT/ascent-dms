@@ -1,5 +1,5 @@
 
-networkUI <- function(id) {
+networkUI <- function(id, date = NULL) {
   
   ns <- NS(id)
   
@@ -7,7 +7,7 @@ networkUI <- function(id) {
     layout_column_wrap(
       width = 1/8,
       selectInput(ns("parameter"), "Parameter", choices = grouped_parameters),
-      dateInput(ns("date"), "Date", min = minimum_date, value = Sys.Date()),
+      dateInput(ns("date"), "Date", min = minimum_date, value = date),
       actionButton(ns("prev"), "< Prev", class = "btn-sm"),
       actionButton(ns("nextdt"), "Next >", class = "btn-sm"),
       p("Data are preliminary and unvalidated. All data displayed in local time.")
@@ -41,9 +41,8 @@ networkServer <- function(id) {
     
     
     # background maps
-    basemap <- png::readPNG("./data/basemap5.png")
-    
-    coords <- read.csv("./data/static_map_coords_800x450.csv")
+    # (basemap and map_coords are loaded once in global.R)
+    coords <- map_coords
     xdim <- 800
     ydim <- 450
 
@@ -180,7 +179,8 @@ networkServer <- function(id) {
         filter(local_utc >= input$date,
                local_utc < input$date + 1)
 
-    })
+    }) |>
+      bindCache(input$parameter, input$date, cache_bucket())
     
     map_data <- reactive({
       
@@ -195,15 +195,16 @@ networkServer <- function(id) {
       
     })
     
-    historical_month <- reactiveVal()
+    historical_month <- reactive({
+      as.Date(paste(historical_year, lubridate::month(input$date), "01", sep = "-"))
+    })
     
-    # Monthly means from a historical year
+    # Monthly medians from a historical year; cached so day changes within a
+    # month (or revisiting a parameter) do not requery
     historical_data <- reactive({
       
-      min_date <- as.Date(paste(historical_year, lubridate::month(input$date), "01", sep = "-"))
+      min_date <- historical_month()
       max_date <- lubridate::rollforward(min_date, roll_to_first = TRUE)
-      
-      historical_month(min_date)
       
       if (instrument() == "ACSM") {
         
@@ -216,7 +217,7 @@ networkServer <- function(id) {
                      by = "site_number") |>
           filter(start_date >= min_date,
                  start_date <= max_date) |>
-          summarise(value = mean(value, na.rm = TRUE),
+          summarise(value = median(value, na.rm = TRUE),
                     .by = c(site_code)) |>
           collect() 
         
@@ -235,7 +236,7 @@ networkServer <- function(id) {
                  element == !!input$parameter,
                  sample_datetime >= min_date,
                  sample_datetime <= max_date) |>
-          summarise(value = mean(value, na.rm = TRUE),
+          summarise(value = median(value, na.rm = TRUE),
                     .by = c(site_code)) |>
           collect() 
         
@@ -248,7 +249,7 @@ networkServer <- function(id) {
           filter(sample_start >= min_date,
                  sample_start <= max_date) |>
           select(site_code, site_name, value=!!input$parameter) |>
-          summarise(value = mean(value, na.rm = TRUE),
+          summarise(value = median(value, na.rm = TRUE),
                     .by = c(site_code)) |>
           collect()
 
@@ -261,7 +262,7 @@ networkServer <- function(id) {
                                  'stop: {strftime(max_date, format = "%FT%TZ", tz = "UTC")}) |> ',
                                  'filter(fn: (r) => r._field == "{input$parameter}") |> ',
                                  'drop(columns: ["_start", "_stop"]) |> ',
-                                 'aggregateWindow(every: 1mo, fn: mean)')
+                                 'aggregateWindow(every: 1mo, fn: median)')
         
         df_list <- ae33_con$query(flux_query)
         shiny::validate(need(!is.null(df_list), "No data in time period"))
@@ -278,7 +279,8 @@ networkServer <- function(id) {
       
       df
       
-    })
+    }) |>
+      bindCache(input$parameter, historical_month())
     
     # to get shared scales between the two maps
     scale_range <- reactive({
@@ -308,7 +310,8 @@ networkServer <- function(id) {
               axis.title = element_blank(),
               axis.text = element_blank())
 
-    })
+    }) |>
+      bindCache(input$parameter, input$date, cache_bucket())
     
     output$historical <- renderPlot({
       
@@ -321,7 +324,7 @@ networkServer <- function(id) {
       
       month <- historical_month()
       
-      title_txt <- paste0(input$parameter, " - historical monthly average - ", 
+      title_txt <- paste0(input$parameter, " - historical monthly median - ", 
                           lubridate::month(month, label = TRUE), " ", lubridate::year(month))
       
       ggplot(df, aes(x = x1, y = y1, color = value)) +
@@ -336,7 +339,8 @@ networkServer <- function(id) {
               axis.title = element_blank(),
               axis.text = element_blank())
       
-    })
+    }) |>
+      bindCache(input$parameter, input$date, cache_bucket())
     
     output$ts <- renderPlot({
       
@@ -347,7 +351,7 @@ networkServer <- function(id) {
       
       # Always plot all sites, so add empty records for missing sites
       existing_sites <- unique(df$site_name)
-      missing_sites <- tbl_sites |>
+      missing_sites <- site_names |>
         filter(!site_name %in% existing_sites,
                site_number < 99) |>
         pull(site_name)
@@ -388,7 +392,8 @@ networkServer <- function(id) {
       
       g
 
-    })
+    }) |>
+      bindCache(input$parameter, input$date, input$free_y, cache_bucket())
 
   })
 }

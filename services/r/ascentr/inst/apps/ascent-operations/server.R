@@ -4,19 +4,14 @@ shinyServer(function(input, output, session) {
   
   # bs_themer()
   
-  observe({
-    query <- parseQueryString(session$clientData$url_search)
-    if (!is.null(query[['site']])) {
-      updateSelectInput(session = session, 
-                        inputId = "site_all",
-                        selected = query[['site']])
-    }
-    if (!is.null(query[['tab']])) {
-      updateTabItems(session = session,
-                     inputId = "tab",
-                     selected = query[['tab']])
-    }
-  })
+  # Keep the address bar in sync with the current tab and site
+  observeEvent(list(input$tab, input$site_all), {
+    req(input$tab, input$site_all)
+    updateQueryString(
+      sprintf("?tab=%s&site=%s", input$tab, input$site_all),
+      mode = "replace"
+    )
+  }, ignoreInit = TRUE)
   
   # Listen for the value returned by clicking on a cell on the Network page
   observe({
@@ -57,5 +52,6 @@ shinyServer(function(input, output, session) {
   ae33 <- ae33Server("ae33", site = reactive(input$site_all))
   smps <- smpsServer("smps", site = reactive(input$site_all))
   pa <- paServer("pa", site = reactive(input$site_all))
+  #intercomparison <- intercomparisonServer("intercomparison", site = reactive(input$site_all))
   
 })

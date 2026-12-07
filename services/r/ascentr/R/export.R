@@ -58,6 +58,21 @@ export_acsm_l2_native_monthly <- function(site, start_date, end_date, site_files
   
 }
 
+export_acsm_l3_monthly <- function(site, l2_file, out_folder, con) {
+  
+  df <- acsm_l3_from_files(site, l2_file)
+  
+  # Pull dates from data - not sure if this is the better way
+  start_date <- strftime(min(df$sample_datetime_UTC), "%Y-%m-%d", tz = "UTC")
+  end_date <- strftime(max(df$sample_datetime_UTC), "%Y-%m-%d", tz = "UTC")
+  
+  m <- acsm_metadata(site, start_date, end_date, con, level = "3")
+  fname <- glue::glue("ASCENT_ACSM_{site}_{start_date}_{end_date}_L3")
+  export_zip(df, m, out_folder, fname)
+ 
+}
+
+
 export_smps_l2_from_l1b <- function(l1b_zip, start_date, end_date, site, manual_qc_file, 
                                     level = "2", out_folder, con) {
   
@@ -210,6 +225,7 @@ export_zip <- function(df, meta, folder, fname) {
    
 }
 
+
 #' Title
 #'
 #' @param df 
@@ -221,6 +237,40 @@ export_zip <- function(df, meta, folder, fname) {
 #' @export
 #'
 #' @examples
+#' Read the data csv from a zip file created by [export_zip()]
+#'
+#' @param filename Path to a zip file containing one csv (data) and one txt
+#'   (metadata) file
+#'
+#' @returns A data frame with the contents of the csv. Datetimes are returned
+#'   as POSIXct (UTC). Character columns are treated as datetimes when every
+#'   non-missing value matches `"YYYY-MM-DD HH:MM:SS"`.
+open_zip <- function(filename) {
+
+  contents <- zip::zip_list(filename)$filename
+  csv_name <- contents[grepl("\\.csv$", contents, ignore.case = TRUE)]
+  if (length(csv_name) != 1) {
+    stop("Expected exactly one csv in ", filename, ", found ", length(csv_name))
+  }
+  temp_dir <- tempfile("open_zip_")
+  dir.create(temp_dir)
+  on.exit(unlink(temp_dir, recursive = TRUE), add = TRUE)
+  zip::unzip(filename, files = csv_name, exdir = temp_dir)
+  df <- utils::read.csv(file.path(temp_dir, csv_name), na.strings = "",
+                        check.names = FALSE)
+
+  # Columns written by format_dates() match "%F %T"; convert them back
+  is_datetime <- function(x) {
+    if (!is.character(x)) return(FALSE)
+    x <- x[!is.na(x)]
+    length(x) > 0 && all(grepl("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$", x))
+  }
+  dt_cols <- vapply(df, is_datetime, logical(1))
+  df[dt_cols] <- lapply(df[dt_cols], as.POSIXct, tz = "UTC", format = "%Y-%m-%d %H:%M:%S")
+  df
+
+}
+
 export_zip_shiny <- function(df, meta, fname, temp_file) {
   
   temp_dir <- file.path(tempdir(), as.integer(Sys.time()))

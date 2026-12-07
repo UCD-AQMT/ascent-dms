@@ -187,7 +187,10 @@ downloadServer <- function(id) {
     download_content_path <- tempfile("download_content")
     
     # Once the Export button is pressed, invoke a long running task to process
-    observeEvent(input$export, export_task$invoke(download_content_path))
+    observeEvent(input$export, {
+      if (!inherits(future::plan(), "multisession")) future::plan(future::multisession)
+      export_task$invoke(download_content_path)
+    })
     
     # Show download button only when file is ready.
     observe({

@@ -137,6 +137,7 @@ ae33Server <- function(id, site) {
     })
     
     # t_3 and rh_3 from dryerstats are the temp and rh probe connected to AE33
+    # also want rh_in for diagnostics
     get_recent_rh_t <- reactive({
       
       # want the time range to match the data from the influx db
@@ -145,7 +146,7 @@ ae33Server <- function(id, site) {
       max_dt <- max(as.POSIXct(r$time, tz = "UTC"))
       df <- tbl(con, I("acsm.dryer_stats")) |>
         inner_join(select(tbl_sites, site_number, site_code), by = "site_number") |>
-        select(datetime, site_code, t_3, rh_3) |>
+        select(datetime, site_code, t_3, rh_3, rh_in) |>
         filter(site_code == !!site(),
                datetime >= min_dt,
                datetime <= max_dt) |>

@@ -21,7 +21,7 @@ acsm_l1a_df <- function(site, start_dt, end_dt, con) {
   mass_loadings <- tbl(con, I("acsm.mass_loadings"))
   tps <- tbl(con, I("acsm.tps"))
   sites <- tbl(con, I("common.sites"))
-  
+
   # make sure to get the hours from the last day
   end_dt <- as.Date(end_dt) + 1
 
@@ -174,25 +174,22 @@ acsm_l1a <- function(site, start_dt, end_dt, con) {
 #' @examples
 acsm_metadata <- function(site, start_dt, end_dt, con, metadata_fields = NULL, level) {
 
-  if (!level %in% c("1a", "1b", "2", "2N")) {
-    stop("level must be one of '1a', '1b', '2', or '2N'")
+  if (!level %in% c("1a", "1b", "2", "2N", "3")) {
+    stop("level must be one of '1a', '1b', '2', '3', or '2N'")
   }
 
   # basic metadata
   basic <- basic_metadata(site, "ACSM", start_dt, end_dt, level = level, con = con)
 
   # If the metadata fields aren't provided, get them
-  if (level == "2") {
-    # field definitions
-    template <- "acsm_l2_field_descriptions.txt"
+  if (level %in% c("2", "2N", "3")) {
+    template <- switch(level,
+                       "2" = "acsm_l2_field_descriptions.txt",
+                       "2N" = "acsm_l2N_field_descriptions.txt",
+                       "3" = "acsm_l3_field_descriptions.txt")
     fields_path <- system.file(template, package="ascentr")
     field_descriptions <- paste(readLines(fields_path), collapse = "\n")
-  } else if (level == "2N") {
-    # field definitions
-    template <- "acsm_l2N_field_descriptions.txt"
-    fields_path <- system.file(template, package="ascentr")
-    field_descriptions <- paste(readLines(fields_path), collapse = "\n")
-    
+  
   } else {
     if (is.null(metadata_fields)) {
       if (level == "1a") {
@@ -214,7 +211,7 @@ acsm_metadata <- function(site, start_dt, end_dt, con, metadata_fields = NULL, l
   }
   
 
-  if (level %in% c("2", "2N")) {
+  if (level %in% c("2", "2N", "3")) {
     # Need statement on processing. Not sure how we'll do this in the future
     statements_path <- system.file("ACSM IE_CDCE statements.csv",
                                    package = "ascentr")
@@ -236,14 +233,44 @@ acsm_metadata <- function(site, start_dt, end_dt, con, metadata_fields = NULL, l
                        "corresponding open and closed spectra, as described in",
                        "Ng et al. (AST, 2011) and Ulbrich et al. (ACP, 2009).")
     
-    out <- glue::glue("{basic}\n",
+    if (level == "3") {
+      
+      ftir <- paste("Nine chemically relevant ACSM organics m/z values  (29, 43, 44, 55, 57, 60, 69, 71, 73)",
+                    "were calibrated to five organic functional groups to predict hourly carboxylic acid (COOH),",
+                    "non-acid carbonyl (naCO), total carbonyl (CO), alcohol (aOH), and alkane (aCH) from the",
+                    "ACSM data in Atlanta.  The sum of COOH, naCO, aOH and aCH is reported as",
+                    "organics_FTIR_STP_ug_m3.\n",
+                    "Data from April 2023 through July 2024 at the Atlanta site was used for the calibration.",
+                    "Functional groups were measured by Fourier Transform Infrared spectroscopy analysis of",
+                    "PTFE (Teflon) filter samples collected at the Atlanta IMPROVE network",
+                    "(https://vista.cira.colostate.edu/Improve/improve-program/) site which is collocated with",
+                    "the ASCENT site.  The ACSM data were averaged over the 24-hours period of filter sample collection.",
+                    "The resulting parameterizations will be published in the submitted manuscript",
+                    "Mao et al., Organic Functional Group Measurements from TOF-ACSM Using FTIR-Calibrated Models at the Atlanta ASCENT site.")
+      
+      
+      out <- glue::glue("{basic}\n",
+                        "\n",
+                        "Data Processing Details\n",
+                        "{clean_paste(c(stp, precision, ie, ce), collapse = '\n')}",
+                        "\n\n",
+                        "Functional Group Prediction Details\n",
+                        "{ftir}",
+                        "\n\n",
+                        "Field Descriptions\n",
+                        "{field_descriptions}",
+      )
+    } else {
+      out <- glue::glue("{basic}\n",
                         "\n",
                         "Data Processing Details\n",
                         "{clean_paste(c(stp, precision, ie, ce), collapse = '\n')}",
                         "\n\n",
                         "Field Descriptions\n",
                         "{field_descriptions}",
-                        )
+      )
+      
+    }
     
     
   } else {
@@ -321,7 +348,7 @@ acsm_autoqc_file <- function(site, start_dt, end_dt, con) {
   df <- df |>
     mutate(sample_datetime_UTC = sample_datetime_UTC - 600,
            sample_datetime_end_UTC = sample_datetime_end_UTC - 600)
-  
+
   res <- acsm_autoqc(df)
   
   # Igor time format is seconds since 1904-01-01 (!?)
@@ -732,6 +759,58 @@ acsm_l2_native_from_files <- function(site, site_files, con) {
     mutate(across(organics_STP_ug_m3:ooa_STP_ug_m3, 
                   ~if_else(qc_outcome >= 4, NA, .x)))
   result
+  
+}
+
+
+acsm_l3_from_files <- function(site = "SouthDeKalb", l2_file) {
+  
+  # read the zip file
+  l2 <- open_zip(l2_file)
+  if (nrow(l2) == 0) {
+    stop("No data in ", l2_file)
+  }
+  
+  
+  # Load FG calibrations and calculate functional groups
+  fg_path <- system.file("FG_calibrations.csv", package="ascentr")
+  fg_cals <- read.csv(fg_path, stringsAsFactors = FALSE)
+  
+  fg_expressions <- fg_equation(site, fg_cals)
+  
+  df <- l2 |>
+    mutate(!!!fg_expressions,
+           .before = qc_outcome) |>
+    mutate(OM = COOH + naCO + aOH + aCH,
+           .before = qc_outcome)
+
+  
+  # Rename FG fields
+  df <- df |>
+    rename(COOH_STP_ug_m3=COOH,
+           naCO_STP_ug_m3=naCO,
+           CO_STP_ug_m3=CO,
+           aOH_STP_ug_m3=aOH,
+           aCH_STP_ug_m3=aCH,
+           organics_FTIR_STP_ug_m3=OM)
+  
+
+}
+
+# Generate the calibration equation for each FG for this site
+fg_equation <- function(site_in, fg_cals) {
+  
+  df <- filter(fg_cals, site == site_in) |>
+    mutate(term = if_else(term == "int", term, 
+                          paste("org", term, "STP_ug_m3", sep = "_")),
+           termc = if_else(term == "int", as.character(value),
+                           paste(as.character(value), term, sep = " * "))) |>
+    summarise(eqn = paste(termc, collapse = " + "),
+              .by = parameter)
+  
+  # Convert the created strings to a list of expressions
+  fg_expressions <- df |>
+    with(setNames(rlang::parse_exprs(eqn), parameter))
   
 }
 
