@@ -4,7 +4,7 @@
 \alias{ae33_l1b}
 \title{Build AE33 Level 1b data}
 \usage{
-ae33_l1b(site, start_dt, end_dt, con)
+ae33_l1b(site, start_dt, end_dt, incon, dbcon)
 }
 \arguments{
 \item{site}{ASCENT site code}
@@ -13,7 +13,9 @@ ae33_l1b(site, start_dt, end_dt, con)
 
 \item{end_dt}{End date (inclusive) of the requested range}
 
-\item{con}{An InfluxDB client, as returned by [get_flux_client()]}
+\item{incon}{An InfluxDB client, as returned by [get_flux_client()]}
+
+\item{dbcon}{A database connection, as returned by [get_db_connection()]}
 }
 \value{
 A data frame of Level 1b AE33 data with `qc_outcome`, `flag`, and
