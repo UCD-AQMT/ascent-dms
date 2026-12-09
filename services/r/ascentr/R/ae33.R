@@ -300,17 +300,18 @@ ae33_serial_number <- function(site) {
 #'
 #' @param site ASCENT site code
 #' @param start_dt Start date (inclusive) of the requested range
+#' @param incon An InfluxDB client, as returned by [get_flux_client()]
+#' @param dbcon A database connection, as returned by [get_db_connection()]
 #' @param end_dt End date (inclusive) of the requested range
-#' @param con An InfluxDB client, as returned by [get_flux_client()]
 #'
 #' @returns A data frame of Level 1b AE33 data with `qc_outcome`, `flag`, and
 #'   `comment` columns, or `NULL` if no Level 1a data are available
 #' @export
 #'
 #' @examples
-ae33_l1b <- function(site, start_dt, end_dt, con) {
+ae33_l1b <- function(site, start_dt, end_dt, incon, dbcon) {
 
-  df <- ae33_l1a(site, start_dt, end_dt, con)
+  df <- ae33_l1a(site, start_dt, end_dt, incon)
 
   if (is.null(df)) {
     return(NULL)
@@ -361,10 +362,42 @@ ae33_l1b <- function(site, start_dt, end_dt, con) {
   status_flags <- purrr::map2(statuses$sample_datetime_UTC, statuses$status,
                               ae33_status_to_flags) |>
     purrr::list_rbind()
+  
+  # Status for RH check comes from dryerstats, which is an entirely different data stream
+  RH_THRESHOLD <- 40 
+  end_dt <- as.Date(end_dt) + 1
+  rh <- tbl(dbcon, I("acsm.dryer_stats")) |>
+    inner_join(select(tbl(dbcon, I("common.sites")), site_number, site_code), 
+               by = "site_number") |>
+    select(datetime, site_code, rh_3) |>
+    filter(site_code == site,
+           datetime >= start_dt,
+           datetime <= end_dt) |>
+    arrange(datetime) |>
+    collect() |>
+    mutate(datetime_next = lead(datetime)) |>
+    filter(rh_3 > RH_THRESHOLD) |>
+    mutate(flag = "640A",
+           qc_outcome = 3,
+           comment = "640A-Inlet RH > 40%") |>
+    select(datetime, flag, qc_outcome, comment, datetime_next)
+  
+  # Put in same time base as ae33 data
+  rh_status <- select(df, sample_datetime_UTC) |>
+    left_join(rh, by = join_by(between(sample_datetime_UTC, datetime, datetime_next,
+                                       bounds = "[)"))) |>
+    filter(!is.na(qc_outcome)) |>
+    select(sample_datetime_UTC, flag, qc_outcome, comment)
 
+  statuses <- bind_rows(status_flags, rh_status) |>
+    summarise(qc_outcome = max(qc_outcome, na.rm = TRUE),
+              comment = clean_paste(comment, collapse = "  :  "),
+              flag = paste(sort(unique(flag)), collapse = ":"),
+              .by = sample_datetime_UTC) 
+  
   df <- df |>
-    left_join(status_flags, by = "sample_datetime_UTC")
-
+    left_join(statuses, by = "sample_datetime_UTC")
+  
 }
 
 # Convert the AE33 STinst field from decimal to bits and return the statuses. These are

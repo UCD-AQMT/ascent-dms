@@ -303,7 +303,13 @@ acsm_l1b <- function(site, start_dt, end_dt, con) {
   
   l1a <- acsm_l1a(site, start_dt, end_dt, con)
   df <- l1a$df
-  
+
+  # Reported start time is actually the start of the last minute-long sample in a set of
+  # 10. For 10 minute sampling, using 10 minutes before the end time as the start time is
+  # more accurate and more aligned to the hdf file
+  df <- df |>
+    mutate(sample_datetime_UTC = sample_datetime_end_UTC - 600)
+
   autoqc <- acsm_autoqc(df)
   
   res <- df |>

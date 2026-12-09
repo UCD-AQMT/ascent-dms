@@ -152,7 +152,7 @@ monthly_l1b <- function(site, month_date, instrument, folder, con, influx_con = 
     if (is.null(influx_con)) {
       stop("influx_con must be provided to process AE33")
     }
-    df <- ae33_l1b(site, month_date, end_date, influx_con)
+    df <- ae33_l1b(site, month_date, end_date, influx_con, con)
     if (is.null(df)) {
       warning("No AE33 data for ", site, " ", month_date, " - ", end_date)
       return(NULL)

@@ -18,8 +18,9 @@ ae33UI <- function(id) {
       uiOutput(ns("tests")),
       uiOutput(ns("external_device")),
       uiOutput(ns("clean_air")),
-      uiOutput(ns("cf_card")),
+      #uiOutput(ns("cf_card")),
       uiOutput(ns("database")),
+      uiOutput(ns("rh3"))
     ),
     layout_column_wrap(
       width = 1/6,
@@ -243,16 +244,51 @@ ae33Server <- function(id, site) {
       validate(need(length(st) > 0, "No data for site"))
       make_valuebox(title = "Auto Clean Air Test", st$clean_air)
     })
-    output$cf_card <- renderUI({
-      st <- get_status()
-      validate(need(length(st) > 0, "No data for site"))
-      make_valuebox(title = "CF Card", st$cf_card)
-    })
+    # output$cf_card <- renderUI({
+    #   st <- get_status()
+    #   validate(need(length(st) > 0, "No data for site"))
+    #   make_valuebox(title = "CF Card", st$cf_card)
+    # })
     output$database <- renderUI({
       st <- get_status()
       validate(need(length(st) > 0, "No data for site"))
-      make_valuebox(title = "Internal Database", st$database)
+
+      # Combine cf_card and database info single flag
+      if (st$cf_card[1] == st$database[1]) {
+        make_valuebox(title = "CF Card/Internal Database", st$database)
+      } else {
+        worst <- max(factor(c(st$cf_card[1], st$database[1]), 
+                        levels = c("OK", "info", "warning", "error"), ordered = TRUE))
+        if (st$database[1] == worst) {
+          note <- st$database[2]
+        } else {
+          note <- st$cf_card[2]
+        }
+        make_valuebox(title = "CF Card/Internal Database", c(worst, note))
+      }
+      
     })
+    
+    output$rh3 <- renderUI({
+      # rh3 should be <40%, per SOP team
+      dt <- get_recent_rh_t()
+      validate(need(nrow(dt) > 0, "No RH probe data"))
+      rh3 <- dt |>
+        last() |>
+        pull(rh_3)
+      
+      if (rh3 > 40) {
+        txt <- "RH High"
+        sub <- glue::glue("RH {rh3}%")
+        theme <- "warning"
+      } else {
+        txt <- "RH Nominal"
+        sub <- glue::glue("RH {rh3}%")
+        theme <- "primary"
+      }
+      value_box(title = txt, value = sub, theme = theme, max_height = "130px")
+    })
+    
     
     # Shared margins so the plots x-axes (almost) line up
     plot_margins <- list(
