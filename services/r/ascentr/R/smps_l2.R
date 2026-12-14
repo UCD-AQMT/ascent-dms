@@ -48,7 +48,7 @@ smps_l2_prepare_df <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
     rename(manual_flag=flag, manual_comment=comment)
 
   df <- l1b |>
-    left_join(qc, by = join_by(between(sample_datetime_utc,
+    left_join(qc, by = join_by(between(sample_datetime_UTC,
                                        sample_datetime_UTC_start,
                                        sample_datetime_UTC_end))) |>
     mutate(flag = as.character(flag))
@@ -76,7 +76,7 @@ smps_l2_prepare_df <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
   # Limit to after start_datetime if provided
   if (!is.null(start_datetime)) {
     df <- df |>
-      filter(sample_datetime_utc >= start_datetime)
+      filter(sample_datetime_UTC >= start_datetime)
   }
 
   df <- resolve_composite_flags(df, available_flags)
@@ -112,7 +112,7 @@ smps_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
 
   # Calculate the base hour
   df <- smps_l2_prepare_df(l1b_file, manual_qc_file, start_datetime) |>
-    mutate(sample_hour_utc = lubridate::floor_date(sample_datetime_utc, "1 hour"),
+    mutate(sample_hour_utc = lubridate::floor_date(sample_datetime_UTC, "1 hour"),
            .after = site_code)
   
   calc_mean_scan <- function(x) {
@@ -345,6 +345,14 @@ smps_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
                ") does not equal number of records input (", hourly_record_count, ")"))
   }
   
+  # Duplicate check, just in case
+  dups <- find_duplicates(result, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("SMPS data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   return(result)
   
   
@@ -359,9 +367,14 @@ smps_l2_native_from_files <- function(l1b_file, manual_qc_file, start_datetime =
     mutate(across(median_nm:raw_concentration_json, 
                   ~if_else(qc_outcome >= 4, NA, .x)))
 
-  # Fix field name
-  df <- df |>
-    rename(sample_datetime_UTC=sample_datetime_utc)
+  
+  # Duplicate check, just in case
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("SMPS data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
 
   return(df)
 }
