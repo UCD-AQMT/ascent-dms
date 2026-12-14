@@ -108,3 +108,29 @@ test_that("write_atomic_json drops NA and returns NA for non-list input", {
   x <- list(a = 1.23456, b = NA, c = 3)
   expect_equal(jsonlite::fromJSON(write_atomic_json(x)), list(a = 1.2346, c = 3))
 })
+
+test_that("smps_l1b_df flags sheath pressure >5% from hydrostatic nominal (660A)", {
+  # fake_sites() has elevation 100 m -> nominal ~99967 Pa
+  l1a <- tibble::tibble(
+    sample_analysis_id = 1:3,
+    site_code = "TestSite",
+    sample_datetime_UTC = as.POSIXct("2024-01-01", tz = "UTC") + 3600 * 0:2,
+    detector_status = "Normal Scan",
+    classifier_errors = "Normal Scan",
+    sheath_relative_humidity_percent = units::set_units(10, percent),
+    sheath_flow_L_min = units::set_units(4.8, L/min),
+    detector_inlet_flow_L_min = units::set_units(0.6, L/min),
+    number_concentration_1_cm3 = units::set_units(1000, 1/cm3),
+    sheath_pressure_Pa = units::set_units(c(100000, 90000, 110000), Pa)
+  )
+  testthat::local_mocked_bindings(smps_l1a_df = function(...) l1a, .package = "ascentr")
+  local_mock_tables(fake_smps_tables())
+
+  res <- smps_l1b_df("TestSite", smps_start, smps_end, NULL)
+
+  expect_equal(res$flag, c(NA, "660A", "660A"))
+  expect_equal(res$qc_outcome, c(1, 3, 3))
+  expect_equal(res$comment[2:3],
+               rep("660A-Sheath flow pressure >5% outside of nominal pressure", 2))
+  expect_true(is.na(res$comment[1]))
+})

@@ -159,6 +159,7 @@ smps_l1a_df <- function(site, start_dt, end_dt, con) {
 #'
 #' Builds SMPS Level 1a data and applies automated QC checks (detector and
 #' classifier status errors, sheath/inlet/impactor flow settings, sheath RH,
+#' sheath pressure,
 #' and very low number concentration), adding `qc_outcome`, `flag`, and
 #' `comment` fields.
 #'
@@ -244,9 +245,22 @@ smps_l1b_df <- function(site, start_dt, end_dt, con) {
            qc_outcome = 3,
            comment = "457A-Extremely low number concentration")
 
+  # 8. Sheath pressure more than 5% from nominal (hydrostatic pressure at site elevation)
+  # Assumed scale height of 7.4 km per Seinfeld & Pandis
+  elevation <- tbl(con, I("common.sites")) |>
+    filter(site_code == site) |>
+    pull(elevation)
+  p_nominal <- units::set_units(101325 * exp(-elevation / 7400), Pa)
+  f8 <- df |>
+    filter(sheath_pressure_Pa < p_nominal * 0.95 | sheath_pressure_Pa > p_nominal * 1.05) |>
+    select(sample_analysis_id) |>
+    mutate(flag = "660A",
+           qc_outcome = 3,
+           comment = "660A-Sheath flow pressure >5% outside of nominal pressure")
+
   # Combine all flags
   # f2 and f3 currently inactive
-  flags <- bind_rows(f1, f2, f3, f4, f5, f6, f7) |>
+  flags <- bind_rows(f1, f2, f3, f4, f5, f6, f7, f8) |>
     summarise(qc_outcome = max(qc_outcome),
               flag = paste(sort(unique(flag)), collapse = ":"),
               comment = paste(comment, collapse = "  :  "),
