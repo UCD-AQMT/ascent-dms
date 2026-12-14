@@ -47,7 +47,7 @@ xact_l1a_df <- function(site, start_dt, end_dt, con) {
   settings <- tbl(con, I("xact.instrument_settings"))
 
   # make sure to get the hours from the last day
-  end_date <- as.Date(end_dt) + 1
+  end_date <- as.POSIXct(as.Date(end_dt) + 1, tz = "UTC")
 
   df <- xact_l1a(con) |>
     filter(site_code == site,
@@ -69,7 +69,8 @@ xact_l1a_df <- function(site, start_dt, end_dt, con) {
            name == "xc_ver",
            start_date < end_dt) |>
     select(start_date, version=value) |>
-    summarise(start_date = min(start_date, na.rm = TRUE),
+    summarise(start_date = if (all(is.na(start_date))) start_date[NA_integer_][1]
+                           else min(start_date, na.rm = TRUE),
               .by = version) |>
     collect()
 
@@ -392,7 +393,7 @@ xact_l1b <- function(site, start_dt, end_dt, con) {
 
   # Combine all flags
   flags <- bind_rows(f1, f2, f3, f4, f5, f6, f7, f8, f9) |>
-    summarise(qc_outcome = max(qc_outcome),
+    summarise(qc_outcome = max_or_na(qc_outcome),
               flag = paste(sort(unique(flag)), collapse = ":"),
               comment = paste(comment, collapse = "  :  "),
               .by = c(sample_analysis_id, element))
