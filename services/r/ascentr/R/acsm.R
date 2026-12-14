@@ -455,6 +455,7 @@ acsm_autoqc <- function(df) {
   
   # 5. Status error
   f5 <- df |>
+    anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(status != 0) |>
     select(sample_analysis_id, sample_datetime_end_UTC) |>
     mutate(flag = "659",
@@ -480,8 +481,17 @@ acsm_autoqc <- function(df) {
            qc_outcome = 4,
            comment = "659-Low filament emission current")
   
+  res <- bind_rows(f1, f2, f3, f4, f5, f6, f7, f10)
+  if (nrow(res) == 0) {
+    return(tibble::tibble(
+      stop_date = res$sample_datetime_end_UTC,  # zero-length, keeps POSIXct type
+      qc_outcome = numeric(0),
+      comment = character(0),
+      flag = character(0)
+    ))
+  }
   
-  res <- bind_rows(f1, f2, f3, f4, f6, f7, f10) |>
+  res |>
     summarise(qc_outcome = max(qc_outcome),
               comment = paste(comment, collapse = "  :  "),
               flag = paste(sort(unique(flag)), collapse = ":"),
