@@ -110,6 +110,14 @@ ae33_l1a <- function(site, start_dt, end_dt, con) {
     mutate(across(where(is.numeric) & !c(sample_analysis_id, site_record_id),
                   \(x) signif(x, digits = 6)))
 
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+
   df
 
 
@@ -397,6 +405,16 @@ ae33_l1b <- function(site, start_dt, end_dt, incon, dbcon) {
   
   df <- df |>
     left_join(statuses, by = "sample_datetime_UTC")
+
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  df
   
 }
 
@@ -675,34 +693,6 @@ ae33_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
   
   ## Removing bb% as a delivered parameter as of 9/18/26
   
-  # # To properly calculate BB% at hourly resolution, we use the 1-hr BC values, along with
-  # # MAC values to derive hourly absorption. Then use Zotter et al., 2017 Eq 13 to find
-  # # BC_ff/BC_tot. 
-  # # Assumptions:
-  # # MAC_ff == MAC_bb
-  # # Absorption Angstrom Exponent (alpha) ff = 1, bb = 2
-  # mac_470 <- ae33_MAC |>
-  #   filter(wavelength == 470) |>
-  #   pull(MAC)
-  # 
-  # mac_950 <- ae33_MAC |>
-  #   filter(wavelength == 950) |>
-  #   pull(MAC)
-  # 
-  # alpha_ff <- 1
-  # alpha_bb <- 2
-  # 
-  # data_hourly_valid <- data_hourly_valid |>
-  #   mutate(abs_470 = bc_2_STP_ng_m3 * mac_470,
-  #          abs_950 = bc_7_STP_ng_m3 * mac_950,
-  #          upper_term = 1 - (abs_950 / abs_470) * (470 / 950)^-alpha_ff,
-  #          lower_term = 1 - (abs_950 / abs_470) * (470 / 950)^-alpha_bb,
-  #          ff_fraction = 1 / (1 - upper_term / lower_term),
-  #          bb_percent = (1 - ff_fraction) * 100,
-  #          bb_percent = if_else(bb_percent > 100, 100,
-  #                               if_else(bb_percent < 0, 0, bb_percent))) |>
-  #   select(-abs_470, -abs_950, -upper_term, -lower_term, -ff_fraction)
-
   # rejoin with flags and other info
   flags_hourly_valid <- df |>
     filter(sample_hour_UTC %in% valid_hours$sample_hour_UTC) |>
@@ -761,6 +751,14 @@ ae33_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
     select(site_number, site_code, sample_datetime_UTC, sample_count:att2_7,
            qc_outcome, flag, comment) |>
     mutate()
+  
+  # Duplicate check
+  dups <- find_duplicates(result, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
 
   return(result)
   
@@ -792,7 +790,15 @@ ae33_l2_native_from_files <- function(l1b_file, manual_qc_file, start_datetime =
   df <- df |>
     mutate(across(bc_1_STP_ng_m3:att2_7, 
                   ~if_else(qc_outcome >= 4, NA, .x)))
-
+  
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   return(df)
 }
 

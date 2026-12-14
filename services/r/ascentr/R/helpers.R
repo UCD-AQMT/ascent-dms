@@ -165,3 +165,20 @@ clean_paste <- function(x, collapse) {
 clean_paste_sep <- function(x, sep) {
   paste(x[!is.na(x)], sep = sep)
 }
+
+
+#' find_duplicates
+#'
+#' Takes a data frame with potential duplicate records and finds them.
+#' Duplicates are determined based on the key fields you provide.
+#'
+#' @param x data.frame A data frame with potential duplicates you want to check
+#' @param keys Character vector of field names that will be used to determine if a record is duplicate
+#'
+#' @return data.frame The duplicate rows.  If empty, then you have no duplicates with the given keys.
+#' @export
+#'
+#' @examples dups <- find_duplicates(df, c('AqsSiteId', 'POC', 'SampleStartDate', 'Parameter'))
+find_duplicates <- function(x, keys) {
+  dups <- x[duplicated(x[,keys]),]
+}

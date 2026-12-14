@@ -1,7 +1,7 @@
 Package: ascentr
 Type: Package
 Title: Tools for interacting with the ASCENT database
-Version: 1.0.2
+Version: 1.0.3
 Authors@R: c(
     person(
       "Sean", "Raffuse",

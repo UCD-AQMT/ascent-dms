@@ -113,7 +113,7 @@ smps_l1a_df <- function(site, start_dt, end_dt, con) {
            volume_concentration_stp = volume_concentration * stp_factor,
            volume_concentration_stp = units::set_units(volume_concentration_stp, um3/cm3)) |>
     # Here we cut out aerosol_humidity and aerosol_temperature because our setup doesn't have it
-    select(site_number, site_code, sample_datetime_utc=sample_start,
+    select(site_number, site_code, sample_datetime_UTC=sample_start,
            scan_number, test_name:total_concentration, volume_concentration,
            stp_factor, total_concentration_stp, volume_concentration_stp,
            sample_analysis_id=id, site_record_id)
@@ -141,6 +141,16 @@ smps_l1a_df <- function(site, start_dt, end_dt, con) {
   df <- df |>
     mutate(across(where(is.numeric) & !c(sample_analysis_id, site_record_id),
                   \(x) signif(x, digits = 6)))
+  
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("SMPS data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(df)
 
 }
 
@@ -245,6 +255,15 @@ smps_l1b_df <- function(site, start_dt, end_dt, con) {
   df <- df |>
     left_join(flags, by = "sample_analysis_id") |>
     mutate(qc_outcome = if_else(is.na(qc_outcome), 1, qc_outcome))
-
+  
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("SMPS data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(df)
 
 }

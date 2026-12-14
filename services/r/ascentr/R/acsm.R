@@ -123,11 +123,6 @@ acsm_l1a <- function(site, start_dt, end_dt, con) {
                                                       "filament_V"))
   colnames(dfu) <- new_colnames
 
-  # Convert to reasonable significant digits
-  dfu2 <- dfu |>
-    mutate(across(where(is.numeric) & !c(sample_analysis_id, site_record_id),
-                  \(x) signif(x, digits = 6)))
-
   # Create field descriptions for metadata
   common <- common_fields("1a") |>
     mutate(common_export_description = if_else(is.na(unit), description,
@@ -147,7 +142,14 @@ acsm_l1a <- function(site, start_dt, end_dt, con) {
                                         paste0(description, unit_parens))) |>
     select(param, export_fieldname, export_description)
 
-
+  # Duplicate check
+  dups <- find_duplicates(dfu, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   return(list(df=dfu, mdf=metadata_fields))
 
 }
@@ -325,6 +327,14 @@ acsm_l1b <- function(site, start_dt, end_dt, con) {
   mdf <- l1a$mdf |>
     bind_rows(l1b_fields)
   
+  # Duplicate check
+  dups <- find_duplicates(res, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   list(df=res, mdf=mdf)
   
 }
@@ -362,6 +372,16 @@ acsm_autoqc_file <- function(site, start_dt, end_dt, con) {
     mutate(igor_time = as.numeric(difftime(stop_date,
                                            as.Date("1904-01-01", tz = "UTC"),
                                            units = "secs")))
+  
+  # Duplicate check
+  dups <- find_duplicates(res, c("stop_date"))
+  if (nrow(dups) > 0) {
+    stop("ASCM auto-qc data with duplicate records:\n",
+         paste(dups$stop_date, collapse = ", ")
+    )
+  }
+  
+  return(res)
   
 }
 
@@ -723,6 +743,14 @@ acsm_l2_from_files <- function(site, site_files, con) {
     arrange(sample_hour_UTC) |>
     rename(sample_datetime_UTC = sample_hour_UTC)
 
+  # Duplicate check
+  dups <- find_duplicates(result, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   # Rearrange and rename for final export
   result |>
     select(site_number, site_code, sample_datetime_UTC, sample_count,
@@ -764,7 +792,16 @@ acsm_l2_native_from_files <- function(site, site_files, con) {
   result <- result |>
     mutate(across(organics_STP_ug_m3:ooa_STP_ug_m3, 
                   ~if_else(qc_outcome >= 4, NA, .x)))
-  result
+  
+  # Duplicate check
+  dups <- find_duplicates(result, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(result)
   
 }
 
@@ -799,6 +836,16 @@ acsm_l3_from_files <- function(site = "SouthDeKalb", l2_file) {
            aOH_STP_ug_m3=aOH,
            aCH_STP_ug_m3=aCH,
            organics_FTIR_STP_ug_m3=OM)
+  
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(df)
   
 
 }
