@@ -14,13 +14,6 @@ acsm_aggregated <- function(site, start_date, end_date, con,
                             resolution_minutes = 30,
                             min_fraction = 0.5,
                             parameters = NULL) {
-  
-  if (resolution_minutes >= 60) {
-    resolution_hours <- resolution_minutes / 60
-    floor_to <- paste(resolution_hours, "hour")
-  } else {
-    floor_to <- paste(resolution_minutes, "min")  
-  }
 
   # make sure to get the hours from the last day
   end_date <- as.Date(end_date) + 1
@@ -38,6 +31,22 @@ acsm_aggregated <- function(site, start_date, end_date, con,
     arrange(sample_datetime) |>
     collect()
   
+  acsm_aggregate_df(acsm, resolution_minutes = resolution_minutes,
+                    parameters = parameters)
+  
+}
+
+# Aggregate collected ACSM mass loadings (columns sample_datetime, org, so4,
+# nh4, no3, chl) to a common time resolution. Pure function: no database access.
+acsm_aggregate_df <- function(acsm, resolution_minutes = 30, parameters = NULL) {
+  
+  if (resolution_minutes >= 60) {
+    resolution_hours <- resolution_minutes / 60
+    floor_to <- paste(resolution_hours, "hour")
+  } else {
+    floor_to <- paste(resolution_minutes, "min")  
+  }
+  
   acsm <- acsm |>
     select(sample_datetime, org, so4, nh4, no3, chl) |>
     tidyr::pivot_longer(org:chl, names_to = "parameter", values_to = "value")
@@ -49,7 +58,7 @@ acsm_aggregated <- function(site, start_date, end_date, con,
   
   # Aggregate and filter to time based on resolution_minutes with enough cases above min_fraction
   # ACSM expects 6 samples per hr
-  acsm <- acsm |>
+  acsm |>
     mutate(sample_datetime = lubridate::floor_date(sample_datetime, unit = floor_to)) |>
     summarise(value = mean(value, na.rm = TRUE),
               count = n(),
@@ -63,8 +72,6 @@ xact_aggregated <- function(site, start_date, end_date, con,
                             resolution_hours = 4,
                             min_fraction = 0.5,
                             choice_elements = c("Al", "Si", "Cl")) {
-  
-  floor_to <- paste(resolution_hours, "hour")
   
   # make sure to get the hours from the last day
   end_date <- as.Date(end_date) + 1
@@ -86,6 +93,18 @@ xact_aggregated <- function(site, start_date, end_date, con,
     select(sample_datetime, element, value) |>
     collect()
   
+  xact_aggregate_df(xact, site, resolution_hours = resolution_hours,
+                    choice_elements = choice_elements)
+  
+}
+
+# Aggregate collected Xact measurements (columns sample_datetime, element,
+# value) to a common time resolution. Pure function: no database access.
+xact_aggregate_df <- function(xact, site, resolution_hours = 4,
+                              choice_elements = c("Al", "Si", "Cl")) {
+  
+  floor_to <- paste(resolution_hours, "hour")
+  
   # Segregate the choice elements and sum the rest
   choice <- xact |>
     filter(element %in% choice_elements)
@@ -103,7 +122,7 @@ xact_aggregated <- function(site, start_date, end_date, con,
     expected <- 1
   }
 
-  xact <- xact |>
+  xact |>
     mutate(sample_datetime = lubridate::floor_date(sample_datetime, unit = floor_to)) |>
     summarise(value = mean(value, na.rm = TRUE),
               count = n(),
