@@ -23,7 +23,7 @@ acsm_l1a_df <- function(site, start_dt, end_dt, con) {
   sites <- tbl(con, I("common.sites"))
 
   # make sure to get the hours from the last day
-  end_dt <- as.Date(end_dt) + 1
+  end_dt <- as.POSIXct(as.Date(end_dt) + 1, tz = "UTC")
 
   df <- acsm_sa |>
     inner_join(select(sites, site_number, site_code),
@@ -630,6 +630,13 @@ acsm_l2_prepare_ <- function(site, site_files, con) {
   df
 }
 
+# max() that returns NA instead of warning (and returning -Inf) for empty input.
+# dplyr evaluates summaries on zero-length input to determine the result type,
+# so a plain max() warns whenever a set of hours is empty.
+max_or_na <- function(x) {
+  if (length(x) == 0) NA_real_ else max(x)
+}
+
 # Column renaming shared by both export functions
 .acsm_l2_rename <- c(
   organics_STP_ug_m3        = "Org",
@@ -695,6 +702,12 @@ acsm_l2_from_files <- function(site, site_files, con) {
               .by = c(sample_hour_UTC, valid)) |>
     tidyr::pivot_wider(names_from = valid, values_from = count)
 
+  # pivot_wider() only creates a column for categories that occur. If no sample
+  # in the data is valid there is no `valid` column, so add it (all NA).
+  if (!"valid" %in% names(hourly_counts)) {
+    hourly_counts$valid <- NA_integer_
+  }
+
   valid_hours   <- hourly_counts |> filter(valid >= samples_required)
   invalid_hours <- setdiff(hourly_counts, valid_hours)
 
@@ -708,15 +721,17 @@ acsm_l2_from_files <- function(site, site_files, con) {
               across(ends_with("err"), ~sqrt(sum(.x^2))),
               .by = sample_hour_UTC)
 
+  # recompose_flags() returns a logical NA when there are no flags; cast so the
+  # column type is always character, including when there are zero rows.
   flags_hourly_valid <- df |>
     filter(sample_hour_UTC %in% valid_hours$sample_hour_UTC) |>
     filter(qc_outcome < 4) |>
     select(site_number, site_code, sample_hour_UTC, qc_outcome, flag, comment) |>
     summarise(site_number = first(site_number),
               site_code   = first(site_code),
-              qc_outcome  = max(qc_outcome),
-              flag        = recompose_flags(flag),
-              comment     = recompose_flags(comment),
+              qc_outcome  = max_or_na(qc_outcome),
+              flag        = as.character(recompose_flags(flag)),
+              comment     = as.character(recompose_flags(comment)),
               .by = sample_hour_UTC)
 
   df_valid <- flags_hourly_valid |>
@@ -735,9 +750,9 @@ acsm_l2_from_files <- function(site, site_files, con) {
     select(site_number, site_code, sample_hour_UTC, qc_outcome, flag, comment) |>
     summarise(site_number = first(site_number),
               site_code   = first(site_code),
-              qc_outcome  = max(qc_outcome),
-              flag        = recompose_flags(flag),
-              comment     = recompose_flags(comment),
+              qc_outcome  = max_or_na(qc_outcome),
+              flag        = as.character(recompose_flags(flag)),
+              comment     = as.character(recompose_flags(comment)),
               .by = sample_hour_UTC) |>
     left_join(select(invalid_hours, sample_hour_UTC, sample_count = valid),
               by = "sample_hour_UTC")
