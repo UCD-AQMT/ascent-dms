@@ -213,8 +213,10 @@ smps_metadata <- function(site, start_dt, end_dt, level = "1a", con) {
 #'
 #' @examples
 calc_W <- function(dWdlogDp, dlogDp) {
-  dW <- dWdlogDp * dlogDp
-  W <- rowSums(dW)
+  # Apply one bin width per column (size bin); a plain `*` would recycle the
+  # widths down the column-major storage and mis-assign them for >1 row.
+  dW <- sweep(as.matrix(dWdlogDp), 2, dlogDp, `*`)
+  rowSums(dW)
 }
 
 

@@ -73,3 +73,73 @@ test_that("calc_W returns zero for all-zero concentration", {
   dlogDp   <- rep(0.5, 5)
   expect_equal(calc_W(dWdlogDp, dlogDp), c(0, 0))
 })
+
+test_that("calc_W applies bin widths per column for multiple rows with non-uniform widths", {
+  # Widths must be applied across columns (one per size bin), not recycled
+  # down the column-major storage of the matrix.
+  dWdlogDp <- matrix(c(0, 1, 0,
+                       0, 1, 0), nrow = 2, byrow = TRUE)
+  dlogDp <- c(1, 2, 3)
+  expect_equal(calc_W(dWdlogDp, dlogDp), c(2, 2))
+
+  dWdlogDp <- matrix(c(1, 0, 0,
+                       0, 0, 1), nrow = 2, byrow = TRUE)
+  expect_equal(calc_W(dWdlogDp, dlogDp), c(1, 3))
+})
+
+
+# calc_dVdlogDp() ----------------------------------------------------------
+
+test_that("calc_dVdlogDp returns a matrix with the same dimensions as the input", {
+  dN <- matrix(1, nrow = 3, ncol = 4)
+  res <- calc_dVdlogDp(dN, c(10, 20, 50, 100))
+  expect_equal(dim(res), c(3, 4))
+})
+
+test_that("calc_dVdlogDp converts each bin to the volume of a sphere (um3)", {
+  mids <- c(100, 1000)  # nm
+  dN <- matrix(1, nrow = 1, ncol = 2)
+  res <- calc_dVdlogDp(dN, mids)
+  # (pi/6) * d^3 with d in um: 0.1 um and 1 um
+  expect_equal(as.vector(res), c(pi / 6 * 0.1^3, pi / 6 * 1^3))
+})
+
+test_that("calc_dVdlogDp scales linearly with number concentration and keeps rows separate", {
+  mids <- c(100, 1000)
+  dN <- matrix(c(1, 1,
+                 2, 0), nrow = 2, byrow = TRUE)
+  res <- calc_dVdlogDp(dN, mids)
+  expect_equal(res[2, 1], 2 * res[1, 1])
+  expect_equal(res[2, 2], 0)
+})
+
+
+# calc_dMdlogDp() ----------------------------------------------------------
+
+test_that("calc_dMdlogDp returns a matrix with the same dimensions as the input", {
+  dN <- matrix(1, nrow = 3, ncol = 4)
+  expect_equal(dim(calc_dMdlogDp(dN, c(10, 20, 50, 100))), c(3, 4))
+})
+
+test_that("calc_dMdlogDp computes sphere mass from density (default 1.4 g/cm3)", {
+  mids <- c(100, 200)
+  dN <- matrix(1, nrow = 1, ncol = 2)
+  res <- calc_dMdlogDp(dN, mids)
+  expect_equal(as.vector(res), 1.4 / 1e9 * pi / 6 * mids^3)
+})
+
+test_that("calc_dMdlogDp scales linearly with density", {
+  mids <- c(100, 200)
+  dN <- matrix(c(1, 2), nrow = 1)
+  expect_equal(calc_dMdlogDp(dN, mids, density = 2.8),
+               2 * calc_dMdlogDp(dN, mids, density = 1.4))
+})
+
+test_that("calc_dMdlogDp and calc_dVdlogDp are consistent (mass = volume * density)", {
+  mids <- c(50, 150, 400)
+  dN <- matrix(c(10, 20, 5,
+                 1, 2, 3), nrow = 2, byrow = TRUE)
+  dens <- 1.4
+  # dV in um3/cm3 -> mass in ug/m3 requires density (g/cm3) * 1 (um3/cm3 * g/cm3 = ug/m3)
+  expect_equal(calc_dMdlogDp(dN, mids, dens), calc_dVdlogDp(dN, mids) * dens)
+})
