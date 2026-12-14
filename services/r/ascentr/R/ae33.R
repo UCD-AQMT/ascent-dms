@@ -333,7 +333,10 @@ ae33_l1b <- function(site, start_dt, end_dt, incon, dbcon) {
   # they occurred. These include C value, STP temp, and time stamp start vs. end.
   
   settings_path <- system.file("ae33_settings_history.csv", package="ascentr")
+  # The settings history contains exact duplicate rows, which would multiply data rows
+  # in the join below, so drop them.
   settings <- read.csv(settings_path, stringsAsFactors = FALSE) |>
+    distinct() |>
     mutate(set_time = as.POSIXct(SetupStartTime, format = "%m/%d/%Y %H:%M", tz = "utc"))
   
   df <- df |>
@@ -607,13 +610,32 @@ ae33_l2_prepare_df <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
                                              sample_datetime_UTC_end)) |>
     rename(manual_flag=flag, manual_comment=comment)
 
-  df <- l1b |>
+  # Row id is the join key; overlapping manual QC periods are collapsed into
+  # composite (colon-separated) flags so each L1b row appears exactly once
+  l1b <- l1b |>
+    mutate(.row_id = row_number())
+
+  resolve_df <- l1b |>
+    select(.row_id, sample_datetime_UTC) |>
     left_join(qc, by = join_by(between(sample_datetime_UTC,
                                        sample_datetime_UTC_start,
                                        sample_datetime_UTC_end))) |>
-    mutate(flag = as.character(flag))
+    summarise(manual_flag = clean_paste(manual_flag, collapse = ":"),
+              manual_comment = clean_paste(manual_comment, collapse = " : "),
+              .by = .row_id)
+  if (nrow(resolve_df) != nrow(l1b)) {
+    stop("Manual flag join not resolved!")
+  }
 
-  df <- resolve_composite_flags(df, available_flags)
+  df <- l1b |>
+    left_join(resolve_df, by = ".row_id") |>
+    select(-.row_id) |>
+    mutate(flag = as.character(flag),
+           manual_flag = if_else(nchar(manual_flag) == 0, NA_character_, manual_flag),
+           manual_comment = if_else(nchar(manual_comment) == 0, NA_character_, manual_comment))
+
+  df <- resolve_composite_flags(df, available_flags) |>
+    arrange(sample_datetime_UTC)
 
   # Coalesce flags and comments
   df <- df |>
