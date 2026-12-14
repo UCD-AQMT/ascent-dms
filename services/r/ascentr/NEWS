@@ -3,6 +3,8 @@ ascentr v1.0.3 (Release Date: 2026-12-17)
 
 - Added duplicate checks to file export functions
 - Added missing status error to ACSM auto-qc
+- Added several edge case fixes
+- Changed ACSM L1 query to use only start date to skirt ACSM software bug where end date is incorrect at end of year
 
 
 ascentr v1.0.2 (Release Date: 2026-12-10)

@@ -36,7 +36,7 @@ acsm_l1a_df <- function(site, start_dt, end_dt, con) {
                by = c("id"="sample_analysis_id")) |>
     filter(site_code == site,
            start_date >= start_dt,
-           stop_date <= end_dt) |>
+           start_date < end_dt) |>
     arrange(start_date) |>
     collect() |>
     rename(sample_analysis_id=id)
