@@ -356,7 +356,7 @@ ae33_l1b <- function(site, start_dt, end_dt, incon, dbcon) {
     
       # adjust concentrations if STP temperature is not 0
     df <- df |>
-      mutate(across(starts_with("bc"), ~.x * (273.15 / (273.15 + T)) ))
+      mutate(across(starts_with("bc"), ~.x * ((273.15 + T) / 273.15) ))
     
     # remove joined fields
     df <- select(df, site_number:site_record_id)
