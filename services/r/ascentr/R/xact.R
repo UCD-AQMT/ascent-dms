@@ -47,7 +47,7 @@ xact_l1a_df <- function(site, start_dt, end_dt, con) {
   settings <- tbl(con, I("xact.instrument_settings"))
 
   # make sure to get the hours from the last day
-  end_date <- as.Date(end_dt) + 1
+  end_date <- as.POSIXct(as.Date(end_dt) + 1, tz = "UTC")
 
   df <- xact_l1a(con) |>
     filter(site_code == site,
@@ -69,7 +69,8 @@ xact_l1a_df <- function(site, start_dt, end_dt, con) {
            name == "xc_ver",
            start_date < end_dt) |>
     select(start_date, version=value) |>
-    summarise(start_date = min(start_date, na.rm = TRUE),
+    summarise(start_date = if (all(is.na(start_date))) start_date[NA_integer_][1]
+                           else min(start_date, na.rm = TRUE),
               .by = version) |>
     collect()
 
@@ -129,11 +130,6 @@ xact_l1a_df <- function(site, start_dt, end_dt, con) {
   new_colnames <- paste0(colnames(dfu), unit_suffix)
   colnames(dfu) <- new_colnames
 
-  # Convert to reasonable significant digits
-  dfu2 <- dfu |>
-    mutate(across(where(is.numeric) & !c(sample_analysis_id, site_record_id),
-                  \(x) signif(x, digits = 6)))
-
   # Create field descriptions for metadata
   common <- common_fields("1a") |>
     mutate(common_export_description = if_else(is.na(unit), description,
@@ -161,7 +157,15 @@ xact_l1a_df <- function(site, start_dt, end_dt, con) {
            export_description = if_else(is.na(description), common_export_description,
                                         paste0(description, unit_parens))) |>
     select(param, export_fieldname, export_description)
-
+  
+  # Duplicate check
+  dups <- find_duplicates(dfu, c("site_code", "sample_datetime_UTC", "element"))
+  if (nrow(dups) > 0) {
+    d_err <- filter(dups, element == "S")
+    stop("Xact data with duplicate records:\n",
+         paste(d_err$site_code, d_err$sample_datetime_UTC, collapse = ", ")
+    )
+  }
 
   return(list(df=dfu, mdf=metadata_fields))
 
@@ -389,7 +393,7 @@ xact_l1b <- function(site, start_dt, end_dt, con) {
 
   # Combine all flags
   flags <- bind_rows(f1, f2, f3, f4, f5, f6, f7, f8, f9) |>
-    summarise(qc_outcome = max(qc_outcome),
+    summarise(qc_outcome = max_or_na(qc_outcome),
               flag = paste(sort(unique(flag)), collapse = ":"),
               comment = paste(comment, collapse = "  :  "),
               .by = c(sample_analysis_id, element))
@@ -398,6 +402,17 @@ xact_l1b <- function(site, start_dt, end_dt, con) {
   df <- df |>
     left_join(flags, by = c("sample_analysis_id", "element")) |>
     mutate(qc_outcome = if_else(is.na(qc_outcome), 1, qc_outcome))
+  
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC", "element"))
+  if (nrow(dups) > 0) {
+    d_err <- filter(dups, element == "S")
+    stop("Xact data with duplicate records:\n",
+         paste(d_err$site_code, d_err$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(df)
 
 }
 
@@ -430,8 +445,7 @@ xact_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
     distinct()
   
   l1b <- readr::read_csv(l1b_file, show_col_types = FALSE, guess_max = 50000)
-  
-  
+
   # Enforce manual qc file field formats
   qc <- readr::read_csv(manual_qc_file, col_types = "TTcc")
   prb <- vroom::problems(qc)
@@ -439,7 +453,6 @@ xact_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
     # Handle errors
     stop("Error reading qc file: ", manual_qc_file)
   }
-  
 
   qc <- qc |>
     mutate(flag = as.character(flag),
@@ -447,12 +460,31 @@ xact_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
                                              sample_datetime_UTC_start,
                                              sample_datetime_UTC_end)) |>
     rename(manual_flag=flag, manual_comment=comment)
-  
-  df <- l1b |>
+
+  # Row id is the join key: sample_analysis_id + element is not unique in all data
+  l1b <- l1b |>
+    mutate(.row_id = row_number())
+
+  # Resolve cases with overlapping manual QC flags
+  resolve_df <- l1b |>
+    select(.row_id, sample_datetime_UTC) |>
     left_join(qc, by = join_by(between(sample_datetime_UTC,
                                        sample_datetime_UTC_start,
                                        sample_datetime_UTC_end))) |>
-    mutate(flag = as.character(flag))
+    summarise(manual_flag = clean_paste(manual_flag, collapse = ":"),
+              manual_comment = clean_paste(manual_comment, collapse = " : "),
+              .by = .row_id)
+  if (nrow(resolve_df) != nrow(l1b)) {
+    stop("Manual flag join not resolved!")
+  }
+
+  df <- l1b |>
+    left_join(resolve_df, by = ".row_id") |>
+    select(-.row_id) |>
+    mutate(flag = as.character(flag),
+           manual_flag = if_else(nchar(manual_flag) == 0, NA_character_, manual_flag),
+           manual_comment = if_else(nchar(manual_comment) == 0, NA_character_, manual_comment))
+
 
   # Remove Nb - it is used by the Xact for QC and is not from the ambient sample
   df <- df |>
@@ -515,11 +547,18 @@ xact_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
   
   # Select the L2 hourly output fields
   result <- result |>
-    select(-alarm, -pump_start_time_UTC, -at_degC:-wind_dir_degrees,
-           -sample_datetime_UTC_start, -sample_datetime_UTC_end, -sample_time_frac)
+    select(-alarm, -pump_start_time_UTC, -at_degC:-wind_dir_degrees, -sample_time_frac)
   
-
+  # Duplicate check
+  dups <- find_duplicates(result, c("site_code", "sample_type", "sample_datetime_UTC", "element"))
+  if (nrow(dups) > 0) {
+    d_err <- filter(dups, element == "S")
+    stop("Xact data with duplicate records:\n",
+         paste(d_err$site_code, d_err$sample_datetime_UTC, collapse = ", ")
+         )
+  }
   
+  return(result)
   
 }
 

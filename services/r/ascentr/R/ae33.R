@@ -110,6 +110,14 @@ ae33_l1a <- function(site, start_dt, end_dt, con) {
     mutate(across(where(is.numeric) & !c(sample_analysis_id, site_record_id),
                   \(x) signif(x, digits = 6)))
 
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+
   df
 
 
@@ -325,7 +333,10 @@ ae33_l1b <- function(site, start_dt, end_dt, incon, dbcon) {
   # they occurred. These include C value, STP temp, and time stamp start vs. end.
   
   settings_path <- system.file("ae33_settings_history.csv", package="ascentr")
+  # The settings history contains exact duplicate rows, which would multiply data rows
+  # in the join below, so drop them.
   settings <- read.csv(settings_path, stringsAsFactors = FALSE) |>
+    distinct() |>
     mutate(set_time = as.POSIXct(SetupStartTime, format = "%m/%d/%Y %H:%M", tz = "utc"))
   
   df <- df |>
@@ -345,7 +356,7 @@ ae33_l1b <- function(site, start_dt, end_dt, incon, dbcon) {
     
       # adjust concentrations if STP temperature is not 0
     df <- df |>
-      mutate(across(starts_with("bc"), ~.x * (273.15 / (273.15 + T)) ))
+      mutate(across(starts_with("bc"), ~.x * ((273.15 + T) / 273.15) ))
     
     # remove joined fields
     df <- select(df, site_number:site_record_id)
@@ -397,6 +408,16 @@ ae33_l1b <- function(site, start_dt, end_dt, incon, dbcon) {
   
   df <- df |>
     left_join(statuses, by = "sample_datetime_UTC")
+
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  df
   
 }
 
@@ -589,13 +610,32 @@ ae33_l2_prepare_df <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
                                              sample_datetime_UTC_end)) |>
     rename(manual_flag=flag, manual_comment=comment)
 
-  df <- l1b |>
+  # Row id is the join key; overlapping manual QC periods are collapsed into
+  # composite (colon-separated) flags so each L1b row appears exactly once
+  l1b <- l1b |>
+    mutate(.row_id = row_number())
+
+  resolve_df <- l1b |>
+    select(.row_id, sample_datetime_UTC) |>
     left_join(qc, by = join_by(between(sample_datetime_UTC,
                                        sample_datetime_UTC_start,
                                        sample_datetime_UTC_end))) |>
-    mutate(flag = as.character(flag))
+    summarise(manual_flag = clean_paste(manual_flag, collapse = ":"),
+              manual_comment = clean_paste(manual_comment, collapse = " : "),
+              .by = .row_id)
+  if (nrow(resolve_df) != nrow(l1b)) {
+    stop("Manual flag join not resolved!")
+  }
 
-  df <- resolve_composite_flags(df, available_flags)
+  df <- l1b |>
+    left_join(resolve_df, by = ".row_id") |>
+    select(-.row_id) |>
+    mutate(flag = as.character(flag),
+           manual_flag = if_else(nchar(manual_flag) == 0, NA_character_, manual_flag),
+           manual_comment = if_else(nchar(manual_comment) == 0, NA_character_, manual_comment))
+
+  df <- resolve_composite_flags(df, available_flags) |>
+    arrange(sample_datetime_UTC)
 
   # Coalesce flags and comments
   df <- df |>
@@ -675,34 +715,6 @@ ae33_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
   
   ## Removing bb% as a delivered parameter as of 9/18/26
   
-  # # To properly calculate BB% at hourly resolution, we use the 1-hr BC values, along with
-  # # MAC values to derive hourly absorption. Then use Zotter et al., 2017 Eq 13 to find
-  # # BC_ff/BC_tot. 
-  # # Assumptions:
-  # # MAC_ff == MAC_bb
-  # # Absorption Angstrom Exponent (alpha) ff = 1, bb = 2
-  # mac_470 <- ae33_MAC |>
-  #   filter(wavelength == 470) |>
-  #   pull(MAC)
-  # 
-  # mac_950 <- ae33_MAC |>
-  #   filter(wavelength == 950) |>
-  #   pull(MAC)
-  # 
-  # alpha_ff <- 1
-  # alpha_bb <- 2
-  # 
-  # data_hourly_valid <- data_hourly_valid |>
-  #   mutate(abs_470 = bc_2_STP_ng_m3 * mac_470,
-  #          abs_950 = bc_7_STP_ng_m3 * mac_950,
-  #          upper_term = 1 - (abs_950 / abs_470) * (470 / 950)^-alpha_ff,
-  #          lower_term = 1 - (abs_950 / abs_470) * (470 / 950)^-alpha_bb,
-  #          ff_fraction = 1 / (1 - upper_term / lower_term),
-  #          bb_percent = (1 - ff_fraction) * 100,
-  #          bb_percent = if_else(bb_percent > 100, 100,
-  #                               if_else(bb_percent < 0, 0, bb_percent))) |>
-  #   select(-abs_470, -abs_950, -upper_term, -lower_term, -ff_fraction)
-
   # rejoin with flags and other info
   flags_hourly_valid <- df |>
     filter(sample_hour_UTC %in% valid_hours$sample_hour_UTC) |>
@@ -761,6 +773,14 @@ ae33_l2_from_files <- function(l1b_file, manual_qc_file, start_datetime = NULL) 
     select(site_number, site_code, sample_datetime_UTC, sample_count:att2_7,
            qc_outcome, flag, comment) |>
     mutate()
+  
+  # Duplicate check
+  dups <- find_duplicates(result, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
 
   return(result)
   
@@ -792,7 +812,15 @@ ae33_l2_native_from_files <- function(l1b_file, manual_qc_file, start_datetime =
   df <- df |>
     mutate(across(bc_1_STP_ng_m3:att2_7, 
                   ~if_else(qc_outcome >= 4, NA, .x)))
-
+  
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("AE33 data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   return(df)
 }
 

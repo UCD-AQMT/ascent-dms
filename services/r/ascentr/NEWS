@@ -1,3 +1,20 @@
+acsentr v1.0.4 (Release Date: 2026-12-21)
+==========================================
+
+- Fixed error in AE33 STP conversion when instrument settings were incorrect
+- Reverted use of ACSM end time to calculate start time (from 1.0.2). End time is not always reliable. Start time is now reported start minus 560 s to try to align with actual start of a 10 minute sample.
+
+
+ascentr v1.0.3 (Release Date: 2026-12-17)
+==========================================
+
+- Added duplicate checks to file export functions
+- Added missing status error to ACSM auto-qc
+- Resolved duplicate flags in AE33 export
+- Added several edge case fixes
+- Changed ACSM L1 query to use only start date to skirt ACSM software bug where end date is incorrect at end of year
+
+
 ascentr v1.0.2 (Release Date: 2026-12-10)
 ==========================================
 

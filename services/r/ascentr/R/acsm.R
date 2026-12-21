@@ -23,7 +23,7 @@ acsm_l1a_df <- function(site, start_dt, end_dt, con) {
   sites <- tbl(con, I("common.sites"))
 
   # make sure to get the hours from the last day
-  end_dt <- as.Date(end_dt) + 1
+  end_dt <- as.POSIXct(as.Date(end_dt) + 1, tz = "UTC")
 
   df <- acsm_sa |>
     inner_join(select(sites, site_number, site_code),
@@ -36,10 +36,23 @@ acsm_l1a_df <- function(site, start_dt, end_dt, con) {
                by = c("id"="sample_analysis_id")) |>
     filter(site_code == site,
            start_date >= start_dt,
-           stop_date <= end_dt) |>
+           start_date < end_dt) |>
     arrange(start_date) |>
     collect() |>
     rename(sample_analysis_id=id)
+  
+  # There have been cases of true duplicates in the database - take only the highest id
+  dups <- find_duplicates(df, "start_date")
+  if (nrow(dups) > 0) {
+    warning("Duplicate records in ACSM sample_analysis table: ", site, " - ", start_dt)
+    df <- df |>
+      group_by(start_date) |>
+      arrange(desc(sample_analysis_id)) |>
+      slice(1) |>
+      ungroup()
+  }
+  
+  return(df)
 
   # Get dryer stats separately
 
@@ -123,11 +136,6 @@ acsm_l1a <- function(site, start_dt, end_dt, con) {
                                                       "filament_V"))
   colnames(dfu) <- new_colnames
 
-  # Convert to reasonable significant digits
-  dfu2 <- dfu |>
-    mutate(across(where(is.numeric) & !c(sample_analysis_id, site_record_id),
-                  \(x) signif(x, digits = 6)))
-
   # Create field descriptions for metadata
   common <- common_fields("1a") |>
     mutate(common_export_description = if_else(is.na(unit), description,
@@ -147,7 +155,14 @@ acsm_l1a <- function(site, start_dt, end_dt, con) {
                                         paste0(description, unit_parens))) |>
     select(param, export_fieldname, export_description)
 
-
+  # Duplicate check
+  dups <- find_duplicates(dfu, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   return(list(df=dfu, mdf=metadata_fields))
 
 }
@@ -303,17 +318,17 @@ acsm_l1b <- function(site, start_dt, end_dt, con) {
   
   l1a <- acsm_l1a(site, start_dt, end_dt, con)
   df <- l1a$df
-
+  
   # Reported start time is actually the start of the last minute-long sample in a set of
-  # 10. For 10 minute sampling, using 10 minutes before the end time as the start time is
-  # more accurate and more aligned to the hdf file
+  # 10. The end time is usually more accurate, but is buggy and sometimes just wrong. For
+  # 10 minute sampling, subtract 560 seconds to be more aligned to the hdf file
   df <- df |>
-    mutate(sample_datetime_UTC = sample_datetime_end_UTC - 600)
+    mutate(sample_datetime_UTC = sample_datetime_UTC - 560)
 
   autoqc <- acsm_autoqc(df)
   
   res <- df |>
-    left_join(autoqc, by = c("sample_datetime_end_UTC"="stop_date")) |>
+    left_join(autoqc, by = "sample_datetime_UTC") |>
     mutate(qc_outcome = if_else(is.na(qc_outcome), 1, qc_outcome))
   
   l1b_fields <- tibble(param = c("qc_outcome", "flag", "comment"),
@@ -324,6 +339,14 @@ acsm_l1b <- function(site, start_dt, end_dt, con) {
   
   mdf <- l1a$mdf |>
     bind_rows(l1b_fields)
+
+  # Duplicate check
+  dups <- find_duplicates(res, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
   
   list(df=res, mdf=mdf)
   
@@ -352,16 +375,26 @@ acsm_autoqc_file <- function(site, start_dt, end_dt, con) {
   # of the final sample in the full 10 minute measurement so need to correct to match with
   # data we are getting from the hdf
   df <- df |>
-    mutate(sample_datetime_UTC = sample_datetime_UTC - 600,
+    mutate(sample_datetime_UTC = sample_datetime_UTC - 540,
            sample_datetime_end_UTC = sample_datetime_end_UTC - 600)
 
   res <- acsm_autoqc(df)
   
   # Igor time format is seconds since 1904-01-01 (!?)
   res <- res |>
-    mutate(igor_time = as.numeric(difftime(stop_date,
+    mutate(igor_time = as.numeric(difftime(sample_datetime_UTC,
                                            as.Date("1904-01-01", tz = "UTC"),
                                            units = "secs")))
+  
+  # Duplicate check
+  dups <- find_duplicates(res, c("sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM auto-qc data with duplicate records:\n",
+         paste(dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(res)
   
 }
 
@@ -374,7 +407,7 @@ acsm_autoqc_file <- function(site, start_dt, end_dt, con) {
 #' @param df An ACSM Level 1a data frame, as returned by the `df` element of
 #'   [acsm_l1a()]
 #'
-#' @returns A data frame with one row per `sample_datetime_end_UTC`,
+#' @returns A data frame with one row per `sample_datetime_UTC`,
 #'   containing the combined `qc_outcome`, `flag`, and `comment` for that
 #'   sample
 #' @export
@@ -385,7 +418,7 @@ acsm_autoqc <- function(df) {
   # 10. TPS readings bad (do not consider other TPS flags when this is triggered)
   f10 <- df |>
     filter(interlock == -9999 | heater_pwm == -9999) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-TPS failure")
@@ -398,7 +431,7 @@ acsm_autoqc <- function(df) {
   f1 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_t_degC > temp_high) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-High heater temperature")
@@ -408,7 +441,7 @@ acsm_autoqc <- function(df) {
   f2 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_t_degC < temp_low) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "660",
            qc_outcome = 3,
            comment = "660-Low heater temperature")
@@ -418,7 +451,7 @@ acsm_autoqc <- function(df) {
   f3 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_i_A < current_low) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Low heater current")
@@ -428,15 +461,16 @@ acsm_autoqc <- function(df) {
   f4 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_i_A > current_high) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-High heater current")
   
   # 5. Status error
   f5 <- df |>
+    anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(status != 0) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Critical operation error")
@@ -445,7 +479,7 @@ acsm_autoqc <- function(df) {
   f6 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(interlock != 0) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Disruption in vacuum level")
@@ -455,19 +489,27 @@ acsm_autoqc <- function(df) {
   f7 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(filament_emm_A <= filament_low) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Low filament emission current")
   
+  res <- bind_rows(f1, f2, f3, f4, f5, f6, f7, f10)
+  if (nrow(res) == 0) {
+    return(tibble::tibble(
+      sample_datetime_UTC = res$sample_datetime_UTC,  # zero-length, keeps POSIXct type
+      qc_outcome = numeric(0),
+      comment = character(0),
+      flag = character(0)
+    ))
+  }
   
-  res <- bind_rows(f1, f2, f3, f4, f6, f7, f10) |>
+  res |>
     summarise(qc_outcome = max(qc_outcome),
               comment = paste(comment, collapse = "  :  "),
               flag = paste(sort(unique(flag)), collapse = ":"),
-              .by = sample_datetime_end_UTC) |>
-    rename(stop_date=sample_datetime_end_UTC) |>
-    arrange(stop_date)
+              .by = sample_datetime_UTC) |>
+    arrange(sample_datetime_UTC)
   
 }
 
@@ -600,6 +642,13 @@ acsm_l2_prepare_ <- function(site, site_files, con) {
   df
 }
 
+# max() that returns NA instead of warning (and returning -Inf) for empty input.
+# dplyr evaluates summaries on zero-length input to determine the result type,
+# so a plain max() warns whenever a set of hours is empty.
+max_or_na <- function(x) {
+  if (length(x) == 0) NA_real_ else max(x)
+}
+
 # Column renaming shared by both export functions
 .acsm_l2_rename <- c(
   organics_STP_ug_m3        = "Org",
@@ -665,6 +714,12 @@ acsm_l2_from_files <- function(site, site_files, con) {
               .by = c(sample_hour_UTC, valid)) |>
     tidyr::pivot_wider(names_from = valid, values_from = count)
 
+  # pivot_wider() only creates a column for categories that occur. If no sample
+  # in the data is valid there is no `valid` column, so add it (all NA).
+  if (!"valid" %in% names(hourly_counts)) {
+    hourly_counts$valid <- NA_integer_
+  }
+
   valid_hours   <- hourly_counts |> filter(valid >= samples_required)
   invalid_hours <- setdiff(hourly_counts, valid_hours)
 
@@ -678,15 +733,17 @@ acsm_l2_from_files <- function(site, site_files, con) {
               across(ends_with("err"), ~sqrt(sum(.x^2))),
               .by = sample_hour_UTC)
 
+  # recompose_flags() returns a logical NA when there are no flags; cast so the
+  # column type is always character, including when there are zero rows.
   flags_hourly_valid <- df |>
     filter(sample_hour_UTC %in% valid_hours$sample_hour_UTC) |>
     filter(qc_outcome < 4) |>
     select(site_number, site_code, sample_hour_UTC, qc_outcome, flag, comment) |>
     summarise(site_number = first(site_number),
               site_code   = first(site_code),
-              qc_outcome  = max(qc_outcome),
-              flag        = recompose_flags(flag),
-              comment     = recompose_flags(comment),
+              qc_outcome  = max_or_na(qc_outcome),
+              flag        = as.character(recompose_flags(flag)),
+              comment     = as.character(recompose_flags(comment)),
               .by = sample_hour_UTC)
 
   df_valid <- flags_hourly_valid |>
@@ -705,9 +762,9 @@ acsm_l2_from_files <- function(site, site_files, con) {
     select(site_number, site_code, sample_hour_UTC, qc_outcome, flag, comment) |>
     summarise(site_number = first(site_number),
               site_code   = first(site_code),
-              qc_outcome  = max(qc_outcome),
-              flag        = recompose_flags(flag),
-              comment     = recompose_flags(comment),
+              qc_outcome  = max_or_na(qc_outcome),
+              flag        = as.character(recompose_flags(flag)),
+              comment     = as.character(recompose_flags(comment)),
               .by = sample_hour_UTC) |>
     left_join(select(invalid_hours, sample_hour_UTC, sample_count = valid),
               by = "sample_hour_UTC")
@@ -723,6 +780,14 @@ acsm_l2_from_files <- function(site, site_files, con) {
     arrange(sample_hour_UTC) |>
     rename(sample_datetime_UTC = sample_hour_UTC)
 
+  # Duplicate check
+  dups <- find_duplicates(result, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
   # Rearrange and rename for final export
   result |>
     select(site_number, site_code, sample_datetime_UTC, sample_count,
@@ -764,7 +829,16 @@ acsm_l2_native_from_files <- function(site, site_files, con) {
   result <- result |>
     mutate(across(organics_STP_ug_m3:ooa_STP_ug_m3, 
                   ~if_else(qc_outcome >= 4, NA, .x)))
-  result
+  
+  # Duplicate check
+  dups <- find_duplicates(result, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(result)
   
 }
 
@@ -799,6 +873,16 @@ acsm_l3_from_files <- function(site = "SouthDeKalb", l2_file) {
            aOH_STP_ug_m3=aOH,
            aCH_STP_ug_m3=aCH,
            organics_FTIR_STP_ug_m3=OM)
+  
+  # Duplicate check
+  dups <- find_duplicates(df, c("site_code", "sample_datetime_UTC"))
+  if (nrow(dups) > 0) {
+    stop("ASCM data with duplicate records:\n",
+         paste(dups$site_code, dups$sample_datetime_UTC, collapse = ", ")
+    )
+  }
+  
+  return(df)
   
 
 }

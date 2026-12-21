@@ -21,7 +21,7 @@ smps_scans <- function(base, n,
   tibble::tibble(
     site_number                     = 1L,
     site_code                       = "TestSite",
-    sample_datetime_utc             = base + (seq_len(n) - 1L) * 150,
+    sample_datetime_UTC             = base + (seq_len(n) - 1L) * 150,
     stp_factor                      = 1.1,
     mean_nm                         = 100,
     median_nm                       = 90,
