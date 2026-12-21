@@ -40,6 +40,19 @@ acsm_l1a_df <- function(site, start_dt, end_dt, con) {
     arrange(start_date) |>
     collect() |>
     rename(sample_analysis_id=id)
+  
+  # There have been cases of true duplicates in the database - take only the highest id
+  dups <- find_duplicates(df, "start_date")
+  if (nrow(dups) > 0) {
+    warning("Duplicate records in ACSM sample_analysis table: ", site, " - ", start_dt)
+    df <- df |>
+      group_by(start_date) |>
+      arrange(desc(sample_analysis_id)) |>
+      slice(1) |>
+      ungroup()
+  }
+  
+  return(df)
 
   # Get dryer stats separately
 
@@ -305,17 +318,17 @@ acsm_l1b <- function(site, start_dt, end_dt, con) {
   
   l1a <- acsm_l1a(site, start_dt, end_dt, con)
   df <- l1a$df
-
+  
   # Reported start time is actually the start of the last minute-long sample in a set of
-  # 10. For 10 minute sampling, using 10 minutes before the end time as the start time is
-  # more accurate and more aligned to the hdf file
+  # 10. The end time is usually more accurate, but is buggy and sometimes just wrong. For
+  # 10 minute sampling, subtract 560 seconds to be more aligned to the hdf file
   df <- df |>
-    mutate(sample_datetime_UTC = sample_datetime_end_UTC - 600)
+    mutate(sample_datetime_UTC = sample_datetime_UTC - 560)
 
   autoqc <- acsm_autoqc(df)
   
   res <- df |>
-    left_join(autoqc, by = c("sample_datetime_end_UTC"="stop_date")) |>
+    left_join(autoqc, by = "sample_datetime_UTC") |>
     mutate(qc_outcome = if_else(is.na(qc_outcome), 1, qc_outcome))
   
   l1b_fields <- tibble(param = c("qc_outcome", "flag", "comment"),
@@ -326,7 +339,7 @@ acsm_l1b <- function(site, start_dt, end_dt, con) {
   
   mdf <- l1a$mdf |>
     bind_rows(l1b_fields)
-  
+
   # Duplicate check
   dups <- find_duplicates(res, c("site_code", "sample_datetime_UTC"))
   if (nrow(dups) > 0) {
@@ -362,22 +375,22 @@ acsm_autoqc_file <- function(site, start_dt, end_dt, con) {
   # of the final sample in the full 10 minute measurement so need to correct to match with
   # data we are getting from the hdf
   df <- df |>
-    mutate(sample_datetime_UTC = sample_datetime_UTC - 600,
+    mutate(sample_datetime_UTC = sample_datetime_UTC - 540,
            sample_datetime_end_UTC = sample_datetime_end_UTC - 600)
 
   res <- acsm_autoqc(df)
   
   # Igor time format is seconds since 1904-01-01 (!?)
   res <- res |>
-    mutate(igor_time = as.numeric(difftime(stop_date,
+    mutate(igor_time = as.numeric(difftime(sample_datetime_UTC,
                                            as.Date("1904-01-01", tz = "UTC"),
                                            units = "secs")))
   
   # Duplicate check
-  dups <- find_duplicates(res, c("stop_date"))
+  dups <- find_duplicates(res, c("sample_datetime_UTC"))
   if (nrow(dups) > 0) {
     stop("ASCM auto-qc data with duplicate records:\n",
-         paste(dups$stop_date, collapse = ", ")
+         paste(dups$sample_datetime_UTC, collapse = ", ")
     )
   }
   
@@ -394,7 +407,7 @@ acsm_autoqc_file <- function(site, start_dt, end_dt, con) {
 #' @param df An ACSM Level 1a data frame, as returned by the `df` element of
 #'   [acsm_l1a()]
 #'
-#' @returns A data frame with one row per `sample_datetime_end_UTC`,
+#' @returns A data frame with one row per `sample_datetime_UTC`,
 #'   containing the combined `qc_outcome`, `flag`, and `comment` for that
 #'   sample
 #' @export
@@ -405,7 +418,7 @@ acsm_autoqc <- function(df) {
   # 10. TPS readings bad (do not consider other TPS flags when this is triggered)
   f10 <- df |>
     filter(interlock == -9999 | heater_pwm == -9999) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-TPS failure")
@@ -418,7 +431,7 @@ acsm_autoqc <- function(df) {
   f1 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_t_degC > temp_high) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-High heater temperature")
@@ -428,7 +441,7 @@ acsm_autoqc <- function(df) {
   f2 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_t_degC < temp_low) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "660",
            qc_outcome = 3,
            comment = "660-Low heater temperature")
@@ -438,7 +451,7 @@ acsm_autoqc <- function(df) {
   f3 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_i_A < current_low) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Low heater current")
@@ -448,7 +461,7 @@ acsm_autoqc <- function(df) {
   f4 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(heater_i_A > current_high) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-High heater current")
@@ -457,7 +470,7 @@ acsm_autoqc <- function(df) {
   f5 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(status != 0) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Critical operation error")
@@ -466,7 +479,7 @@ acsm_autoqc <- function(df) {
   f6 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(interlock != 0) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Disruption in vacuum level")
@@ -476,7 +489,7 @@ acsm_autoqc <- function(df) {
   f7 <- df |>
     anti_join(df_invalid, by = "sample_analysis_id") |>
     filter(filament_emm_A <= filament_low) |>
-    select(sample_analysis_id, sample_datetime_end_UTC) |>
+    select(sample_analysis_id, sample_datetime_UTC) |>
     mutate(flag = "659",
            qc_outcome = 4,
            comment = "659-Low filament emission current")
@@ -484,7 +497,7 @@ acsm_autoqc <- function(df) {
   res <- bind_rows(f1, f2, f3, f4, f5, f6, f7, f10)
   if (nrow(res) == 0) {
     return(tibble::tibble(
-      stop_date = res$sample_datetime_end_UTC,  # zero-length, keeps POSIXct type
+      sample_datetime_UTC = res$sample_datetime_UTC,  # zero-length, keeps POSIXct type
       qc_outcome = numeric(0),
       comment = character(0),
       flag = character(0)
@@ -495,9 +508,8 @@ acsm_autoqc <- function(df) {
     summarise(qc_outcome = max(qc_outcome),
               comment = paste(comment, collapse = "  :  "),
               flag = paste(sort(unique(flag)), collapse = ":"),
-              .by = sample_datetime_end_UTC) |>
-    rename(stop_date=sample_datetime_end_UTC) |>
-    arrange(stop_date)
+              .by = sample_datetime_UTC) |>
+    arrange(sample_datetime_UTC)
   
 }
 

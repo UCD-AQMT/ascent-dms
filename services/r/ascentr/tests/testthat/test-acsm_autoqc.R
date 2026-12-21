@@ -5,7 +5,7 @@
 make_acsm_l1a <- function(n = 1, ...) {
   df <- tibble::tibble(
     sample_analysis_id = seq_len(n),
-    sample_datetime_end_UTC = as.POSIXct("2024-01-01 00:00:00", tz = "UTC") +
+    sample_datetime_UTC = as.POSIXct("2024-01-01 00:00:00", tz = "UTC") +
       600 * (seq_len(n) - 1),
     heater_t_degC = units::set_units(600, "degC"),
     heater_i_A = units::set_units(1.1, "A"),
@@ -22,7 +22,7 @@ make_acsm_l1a <- function(n = 1, ...) {
 test_that("acsm_autoqc returns no rows when all samples are good", {
   res <- acsm_autoqc(make_acsm_l1a(3))
   expect_equal(nrow(res), 0)
-  expect_true(all(c("stop_date", "qc_outcome", "comment", "flag") %in% names(res)))
+  expect_true(all(c("sample_datetime_UTC", "qc_outcome", "comment", "flag") %in% names(res)))
 })
 
 test_that("acsm_autoqc flags high heater temperature as invalid (659, outcome 4)", {
@@ -101,16 +101,16 @@ test_that("acsm_autoqc combines multiple issues on one sample into one row", {
   expect_match(res$comment, "  :  ", fixed = TRUE)
 })
 
-test_that("acsm_autoqc returns one row per sample, sorted by stop_date", {
+test_that("acsm_autoqc returns one row per sample, sorted by sample_datetime_UTC", {
   df <- make_acsm_l1a(
     3,
     interlock = c(1, 0, 1),
-    sample_datetime_end_UTC = as.POSIXct("2024-01-01", tz = "UTC") +
+    sample_datetime_UTC = as.POSIXct("2024-01-01", tz = "UTC") +
       c(1200, 600, 0)
   )
   res <- acsm_autoqc(df)
   expect_equal(nrow(res), 2)
-  expect_false(is.unsorted(res$stop_date))
+  expect_false(is.unsorted(res$sample_datetime_UTC))
 })
 
 test_that("acsm_autoqc flags status errors", {

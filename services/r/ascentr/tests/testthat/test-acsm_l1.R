@@ -59,37 +59,51 @@ test_that("acsm_l1a attaches units, renames columns and builds field metadata", 
                "Description of heater_t")
 })
 
-test_that("acsm_l1a errors on duplicate sample records", {
-  tabs <- fake_acsm_l1a_tables(n = 4)
-  sa <- tabs[["acsm.sample_analysis"]]
-  sa$start_date[2] <- sa$start_date[1]
-  tabs[["acsm.sample_analysis"]] <- sa
-  local_mock_tables(tabs)
-  expect_error(acsm_l1a("TestSite", start, end, NULL), "duplicate records")
-})
-
-test_that("acsm_l1b shifts start times, merges auto-qc, and extends metadata", {
+test_that("acsm_l1b  merges auto-qc, and extends metadata", {
   tabs <- fake_acsm_l1a_tables(n = 4)
   tabs[["acsm.sample_analysis"]]$status[2] <- 1
   local_mock_tables(tabs)
   res <- acsm_l1b("TestSite", start, end, NULL)
   df <- res$df
-  expect_equal(df$sample_datetime_UTC, df$sample_datetime_end_UTC - 600)
   expect_equal(df$qc_outcome, c(1, 4, 1, 1))
   expect_equal(df$flag[2], "659")
   expect_true(all(c("qc_outcome", "flag", "comment") %in% res$mdf$param))
 })
 
-test_that("acsm_l1b errors on duplicate records", {
+test_that("acsm_l1b shifts sample_datetime_UTC by -560 s from the reported start", {
+  local_mock_tables(fake_acsm_l1a_tables(n = 4))
+  df <- acsm_l1b("TestSite", start, end, NULL)$df
+  expect_equal(df$sample_datetime_UTC, start + 600 * 0:3 - 560)
+  # end time is independent of the start time
+  expect_equal(df$sample_datetime_end_UTC, start + 600 * 0:3 + 600)
+})
+
+fake_acsm_dup_tables <- function() {
   tabs <- fake_acsm_l1a_tables(n = 4)
   sa <- tabs[["acsm.sample_analysis"]]
-  # distinct l1a rows (different start) that share an end time collide once
-  # l1b recomputes start as end - 600
-  sa$start_date[2] <- sa$start_date[1] + 1
-  sa$stop_date[2] <- sa$stop_date[1]
+  # records 1 and 2 share a start time
+  sa$start_date[2] <- sa$start_date[1]
   tabs[["acsm.sample_analysis"]] <- sa
-  local_mock_tables(tabs)
-  expect_error(acsm_l1b("TestSite", start, end, NULL), "duplicate records")
+  tabs
+}
+
+test_that("acsm_l1a_df warns on duplicate records and keeps the highest id", {
+  local_mock_tables(fake_acsm_dup_tables())
+  expect_warning(df <- acsm_l1a_df("TestSite", start, end, NULL),
+                 "Duplicate records")
+  expect_equal(nrow(df), 3)
+  expect_false(anyDuplicated(df$start_date) > 0)
+  expect_equal(df$sample_analysis_id, c(2, 3, 4))
+  expect_equal(df$start_date, sort(df$start_date))
+})
+
+test_that("acsm_l1a and acsm_l1b de-duplicate rather than error", {
+  local_mock_tables(fake_acsm_dup_tables())
+  expect_warning(l1a <- acsm_l1a("TestSite", start, end, NULL), "Duplicate records")
+  expect_equal(nrow(l1a$df), 3)
+  expect_warning(l1b <- acsm_l1b("TestSite", start, end, NULL), "Duplicate records")
+  expect_equal(nrow(l1b$df), 3)
+  expect_false(anyDuplicated(l1b$df$sample_datetime_UTC) > 0)
 })
 
 test_that("acsm_autoqc_file adds Igor timestamps for flagged samples", {
@@ -99,9 +113,9 @@ test_that("acsm_autoqc_file adds Igor timestamps for flagged samples", {
   res <- acsm_autoqc_file("TestSite", start, end, NULL)
   expect_equal(nrow(res), 1)
   expect_equal(res$flag, "659")
-  # stop_date is the end time shifted back 600 s
+  # sample_datetime_UTC is the reported start time shifted back 540 s
   expected <- as.numeric(difftime(
-    as.POSIXct("2024-01-01 00:20:00", tz = "UTC"),
+    as.POSIXct("2024-01-01 00:20:00", tz = "UTC") - 540,
     as.POSIXct("1904-01-01", tz = "UTC"), units = "secs"))
   expect_equal(res$igor_time, expected)
 })
